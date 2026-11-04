@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Bügelperlen-Vorlage (Screenshot) analysieren -> CSV mit Farben.
+"""Bügelperlen-Vorlage oder -Foto analysieren -> Farbliste, Raster, Vorschau.
 
 Erkennt das Raster automatisch (Kreis-Perlen auf Stiftplatte oder Kästchen-Raster),
 liest pro Feld die Farbe aus und schreibt:
   <bild>.irb         alles in einer Textdatei (Format: siehe IRB-FORMAT.md)
   <bild>_farben.csv  Farbe, Hex, Anzahl (sortiert nach Anzahl)
   <bild>_raster.csv  das Muster Zeile für Zeile (Farbnummer pro Feld, leer = keine Perle)
+  <bild>_vorschau.png  Vorschau mit Legende (Farben, Anzahl) und Board-Größe
 
 Benutzung:  python3 beads.py bild.png [weitere.png ...] [--farben 5] [--pitch 23.5] [--out ordner]
 """
@@ -301,15 +302,192 @@ def read_irb(path):
     return meta, palette, grid
 
 
+def board_info(w, h, board):
+    """Text zur benötigten Stiftplatte."""
+    nx, ny = -(-w // board), -(-h // board)
+    cm = lambda v: f"{v:.1f}".replace(".", ",")
+    lines = [f"Motiv: {w} x {h} Stifte",
+             f"ca. {cm(w * 0.5)} x {cm(h * 0.5)} cm (Midi, 5 mm)",
+             f"ca. {cm(w * 0.25)} x {cm(h * 0.25)} cm (Mini, 2,5 mm)"]
+    if nx * ny == 1:
+        lines.append(f"passt auf 1 Board {board}x{board}")
+    else:
+        lines.append(f"braucht {nx} x {ny} = {nx * ny} Boards {board}x{board}")
+    return lines
+
+
+def _font(size, bold=False):
+    from PIL import ImageFont
+    name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
+    for p in (f"/usr/share/fonts/truetype/dejavu/{name}", name, "Arial.ttf"):
+        try:
+            return ImageFont.truetype(p, size)
+        except OSError:
+            pass
+    return ImageFont.load_default(size=size)
+
+
+def render_preview(path, title, labels, pal, order, counts, board):
+    """Vorschaubild: Muster links, Legende (Farben, Anzahl, Board-Größe) rechts."""
+    from PIL import ImageDraw
+    rows, cols = labels.shape
+    S, M = 22, 34                      # Feldgröße, Rand für Koordinaten
+    f_small, f, f_bold, f_title = _font(11), _font(15), _font(15, True), _font(20, True)
+    sym = {k: IRB_SYMBOLS[n] if n < len(IRB_SYMBOLS) else "?" for n, k in enumerate(order)}
+
+    info = board_info(cols, rows, board)
+    legend_w = 330
+    legend_h = 60 + 30 * len(order) + 40 + 24 * len(info) + 20
+    W = M + cols * S + 20 + legend_w
+    H = max(M + rows * S + 20, legend_h, 200)
+    im = Image.new("RGB", (W, H), "white")
+    d = ImageDraw.Draw(im)
+
+    # Raster mit Koordinaten (jede 5. Spalte/Zeile)
+    for j in range(cols):
+        if (j + 1) % 5 == 0 or j == 0:
+            d.text((M + j * S + S / 2, M - 6), str(j + 1), fill="#888", font=f_small, anchor="ms")
+    for i in range(rows):
+        if (i + 1) % 5 == 0 or i == 0:
+            d.text((M - 6, M + i * S + S / 2), str(i + 1), fill="#888", font=f_small, anchor="rm")
+    d.rectangle([M - 2, M - 2, M + cols * S + 1, M + rows * S + 1], outline="#ccc")
+    for i in range(rows):
+        for j in range(cols):
+            x, y, k = M + j * S, M + i * S, labels[i, j]
+            if k < 0:
+                d.ellipse([x + S / 2 - 2, y + S / 2 - 2, x + S / 2 + 2, y + S / 2 + 2], fill="#d4d4d4")
+                continue
+            c = tuple(int(v) for v in pal[k])
+            d.ellipse([x + 1, y + 1, x + S - 2, y + S - 2], fill=c, outline="#555")
+            d.ellipse([x + S / 2 - 3, y + S / 2 - 3, x + S / 2 + 3, y + S / 2 + 3],
+                      fill=tuple(min(255, int(v * 0.6 + 255 * 0.4)) for v in c))  # Loch
+
+    # Legende
+    lx, ly = M + cols * S + 30, M - 10
+    while len(title) > 4 and d.textlength(title, font=f_title) > legend_w - 40:
+        title = title[:-2] + "…"
+        title = title[:-2] + "…" if d.textlength(title, font=f_title) > legend_w - 40 else title
+    d.text((lx, ly), title, fill="black", font=f_title)
+    ly += 38
+    d.text((lx, ly), "Farbe", fill="#555", font=f_bold)
+    d.text((lx + legend_w - 40, ly), "Anzahl", fill="#555", font=f_bold, anchor="ra")
+    ly += 26
+    for k in order:
+        c = tuple(int(v) for v in pal[k])
+        d.ellipse([lx, ly, lx + 20, ly + 20], fill=c, outline="#555")
+        hx = "#%02X%02X%02X" % c
+        d.text((lx + 30, ly + 2), f"{sym[k]}  {color_name(pal[k])}", fill="black", font=f)
+        d.text((lx + 175, ly + 3), hx, fill="#888", font=f_small)
+        d.text((lx + legend_w - 40, ly + 2), str(counts[k]), fill="black", font=f_bold, anchor="ra")
+        ly += 30
+    d.line([lx, ly + 2, lx + legend_w - 40, ly + 2], fill="#ccc")
+    d.text((lx, ly + 10), "Summe", fill="black", font=f_bold)
+    d.text((lx + legend_w - 40, ly + 10), str(sum(counts.values())), fill="black", font=f_bold, anchor="ra")
+    ly += 50
+    d.text((lx, ly), "Board", fill="#555", font=f_bold)
+    ly += 24
+    for line in info:
+        d.text((lx, ly), line, fill="black", font=f)
+        ly += 24
+    im.save(path)
+
+
+def open_viewer(paths):
+    """Bilder im Standard-Bildbetrachter des Systems öffnen."""
+    import os
+    import subprocess
+    import sys
+    for p in paths:
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(p)  # noqa: S606
+            else:
+                subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(p)],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            print(f"Konnte keinen Bildbetrachter starten, Vorschau liegt hier: {p}")
+
+
+EXAMPLES = """
+Beispiele:
+  python3 beads.py vorlage.png                     Screenshot einer Vorlage analysieren
+  python3 beads.py foto.jpg --farben 5             Foto, auf 5 Farben zusammenfassen
+  python3 beads.py *.png --out ergebnisse          mehrere Bilder, Ausgabe in einen Ordner
+  python3 beads.py bild.png --kein-viewer          nur Dateien schreiben, nichts öffnen
+
+Ausgabe pro Bild (neben dem Bild oder in --out):
+  <bild>.irb           alles in einer Textdatei (Spezifikation: IRB-FORMAT.md)
+  <bild>_farben.csv    Farbliste mit Anzahl
+  <bild>_raster.csv    Muster als Tabelle (Farbnummer pro Feld)
+  <bild>_vorschau.png  Vorschau mit Legende und Board-Größe (wird am Ende geöffnet)
+
+Tipps:
+  - Zu viele ähnliche Farben?   --farben N
+  - Raster sitzt daneben?        --pitch <Abstand zweier Perlen in Pixeln>
+"""
+
+
+class GermanHelpFormatter(argparse.RawDescriptionHelpFormatter):
+    def add_usage(self, usage, actions, groups, prefix=None):
+        super().add_usage(usage, actions, groups, prefix or "Aufruf: ")
+
+
+class HelpfulParser(argparse.ArgumentParser):
+    """Bei falschem Aufruf die komplette Hilfe statt nur einer Fehlerzeile zeigen."""
+
+    MESSAGES = (
+        ("the following arguments are required", "Bitte mindestens ein Bild angeben."),
+        ("unrecognized arguments:", "Unbekannte Option(en):"),
+        ("invalid int value:", "keine ganze Zahl:"),
+        ("invalid float value:", "keine Zahl:"),
+        ("expected one argument", "hier fehlt ein Wert"),
+        ("argument ", "Option "),
+    )
+
+    def error(self, message):
+        import sys
+        for en, de in self.MESSAGES:
+            if en in message:
+                message = de if en.startswith("the following") else message.replace(en, de)
+        self.print_help(sys.stderr)
+        self.exit(2, f"\nFehler: {message}\n")
+
+
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("images", nargs="+")
-    ap.add_argument("--pitch", type=float, help="Rasterabstand in Pixeln (falls Auto-Erkennung danebenliegt)")
-    ap.add_argument("--farben", type=int, help="höchstens so viele Farben (fasst ähnliche zusammen, gut für Fotos)")
-    ap.add_argument("--out", type=Path, help="Ausgabeordner (Standard: neben dem Bild)")
+    ap = HelpfulParser(prog="beads.py", description=__doc__.split("Benutzung:")[0],
+                       epilog=EXAMPLES, formatter_class=GermanHelpFormatter, add_help=False)
+    ap._positionals.title = "Argumente"
+    ap._optionals.title = "Optionen"
+    ap.add_argument("-h", "--help", action="help", help="diese Hilfe anzeigen")
+    ap.add_argument("images", nargs="+", metavar="BILD", help="ein oder mehrere Bilder (PNG, JPG, ...)")
+    ap.add_argument("--farben", type=int, metavar="N",
+                    help="höchstens N Farben (fasst ähnliche zusammen, gut für Fotos)")
+    ap.add_argument("--pitch", type=float, metavar="PX",
+                    help="Rasterabstand in Pixeln, falls die automatische Erkennung danebenliegt")
+    ap.add_argument("--board", type=int, default=29, metavar="STIFTE",
+                    help="Stifte pro Seite einer Stiftplatte (Standard: 29)")
+    ap.add_argument("--out", type=Path, metavar="ORDNER", help="Ausgabeordner (Standard: neben dem Bild)")
+    ap.add_argument("--kein-viewer", action="store_true", help="Vorschau nicht automatisch öffnen")
     a = ap.parse_args()
+
+    if a.farben is not None and a.farben < 1:
+        ap.error("--farben muss mindestens 1 sein")
+    if a.pitch is not None and a.pitch < 4:
+        ap.error("--pitch muss mindestens 4 Pixel sein")
+    if a.board < 1:
+        ap.error("--board muss mindestens 1 sein")
+    missing = [i for i in a.images if not Path(i).is_file()]
+    if missing:
+        ap.error("Datei nicht gefunden: " + ", ".join(missing))
+
+    previews, failed = [], 0
     for img in a.images:
-        labels, pal, (px, py, angle) = analyze(img, a.pitch, a.farben)
+        try:
+            labels, pal, (px, py, angle) = analyze(img, a.pitch, a.farben)
+        except Exception as e:  # kaputtes Bild, kein Raster erkennbar, ...
+            print(f"{img}: konnte nicht analysiert werden ({type(e).__name__}: {e})")
+            failed += 1
+            continue
         out_dir = a.out or Path(img).parent
         f1, f2, order, counts, hexes = write_csvs(img, labels, pal, out_dir)
         f3 = out_dir / f"{Path(img).stem}.irb"
@@ -325,11 +503,21 @@ def main():
             "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "generator": "beads.py",
         })
+        f4 = out_dir / f"{Path(img).stem}_vorschau.png"
+        render_preview(f4, Path(img).stem, labels, pal, order, counts, a.board)
+        previews.append(f4)
         print(f"{img}: Raster {labels.shape[1]}x{labels.shape[0]} (Abstand {px:.1f}px), "
               f"Drehung {angle:.1f}°, {sum(counts.values())} Perlen, {len(order)} Farben")
         for k in order:
             print(f"  {hexes[k]}  {color_name(pal[k]):12s} {counts[k]:5d}")
-        print(f"  -> {f3}\n  -> {f1}\n  -> {f2}")
+        for line in board_info(labels.shape[1], labels.shape[0], a.board):
+            print(f"  {line}")
+        print(f"  -> {f3}\n  -> {f1}\n  -> {f2}\n  -> {f4}")
+
+    if previews and not a.kein_viewer:
+        open_viewer(previews)
+    if failed:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
