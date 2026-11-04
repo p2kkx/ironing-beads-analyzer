@@ -18,7 +18,7 @@ from PIL import Image
 # Grobe Farbnamen, nur damit man in der CSV nicht nur Hex-Codes sieht.
 NAMES = {
     "Weiß": (255, 255, 255), "Schwarz": (0, 0, 0), "Grau": (128, 128, 128),
-    "Hellgrau": (200, 200, 200), "Dunkelgrau": (90, 90, 90), "Anthrazit": (40, 40, 45),
+    "Hellgrau": (200, 200, 200), "Dunkelgrau": (90, 90, 90), "Anthrazit": (45, 45, 50),
     "Rot": (220, 20, 20), "Dunkelrot": (130, 0, 0), "Weinrot": (180, 30, 40),
     "Rosa": (240, 170, 170), "Altrosa": (220, 160, 160), "Pink": (240, 100, 160),
     "Lachs": (250, 150, 120), "Hautfarbe": (240, 200, 160), "Apricot": (250, 200, 180),
@@ -27,7 +27,7 @@ NAMES = {
     "Hellbraun": (180, 120, 70), "Beige": (230, 210, 170),
     "Grün": (40, 160, 60), "Hellgrün": (140, 210, 90), "Dunkelgrün": (20, 90, 40),
     "Türkis": (60, 200, 180), "Petrol": (0, 140, 130), "Hellblau": (130, 190, 240),
-    "Blau": (30, 90, 200), "Dunkelblau": (20, 30, 110), "Lila": (130, 60, 170),
+    "Blau": (30, 90, 200), "Dunkelblau": (20, 30, 110), "Lila": (130, 60, 170), "Dunkellila": (75, 25, 80),
     "Flieder": (190, 160, 220),
 }
 NAME_ARR = np.array(list(NAMES.values()), float)
@@ -70,8 +70,8 @@ def find_offset(gray, pitch, axis):
     w = max(1, nb // 10)
     near = lambda k: prof[np.arange(k - w, k + w + 1) % nb].mean()
     if near(other) < near(c):
-        c = other
-    return c / nb * pitch
+        c, other = other, c
+    return c / nb * pitch, other / nb * pitch
 
 
 def crop_board(rgb):
@@ -86,42 +86,101 @@ def crop_board(rgb):
     return rgb[t:b, l:r]
 
 
-def analyze(path, pitch=None):
+def find_rotation(gray):
+    """Drehwinkel (Grad, -10..10), bei dem Zeilen/Spalten am deutlichsten periodisch sind."""
+    img = Image.fromarray(gray.astype(np.uint8))
+    h, w = gray.shape
+    fill = int(np.median(gray))
+
+    def score(a):
+        r = np.asarray(img.rotate(a, resample=Image.BILINEAR, fillcolor=fill)).astype(float)
+        r = r[h // 6: -h // 6, w // 6: -w // 6]  # Mitte, damit Füllecken nicht stören
+        sc = 0.0
+        for ax in (0, 1):
+            e = np.abs(np.diff(r, axis=ax)).mean(axis=1 - ax)
+            sc += e.std() / e.mean()
+        return sc
+
+    coarse = max(np.arange(-10, 10.01, 0.5), key=score)
+    return float(max(np.arange(coarse - 0.5, coarse + 0.51, 0.1), key=score))
+
+
+def border_color(rgb):
+    b = np.concatenate([rgb[:3].reshape(-1, 3), rgb[-3:].reshape(-1, 3),
+                        rgb[:, :3].reshape(-1, 3), rgb[:, -3:].reshape(-1, 3)])
+    return np.median(b, 0)
+
+
+def analyze(path, pitch=None, max_colors=None):
     rgb = np.asarray(Image.open(path).convert("RGB")).astype(float)
     rgb = crop_board(rgb)
+    bg = border_color(rgb)
+    angle = find_rotation(rgb.mean(2))
+    if abs(angle) >= 0.3:
+        im = Image.fromarray(rgb.astype(np.uint8)).rotate(
+            angle, resample=Image.BICUBIC, fillcolor=tuple(int(v) for v in bg))
+        rgb = np.asarray(im).astype(float)
+    else:
+        angle = 0.0
     gray = rgb.mean(2)
     h, w = gray.shape
     px = pitch or find_pitch(gray, 1)
     py = pitch or find_pitch(gray, 0)
-    ox, oy = find_offset(gray, px, 1), find_offset(gray, py, 0)
-    xs = np.arange(ox, w, px)
-    ys = np.arange(oy, h, py)
     p = min(px, py)
     ang = np.linspace(0, 2 * np.pi, 24, endpoint=False)
-    # Farbe auf einem Ring um die Mitte messen (überspringt Perlenlöcher und Stift-Punkte)
-    sample = np.concatenate([np.stack([np.sin(ang), np.cos(ang)], 1) * p * rad for rad in (0.24, 0.32)])
     dirs = np.stack([np.sin(ang), np.cos(ang)], 1)
+    # Farbe auf einem Ring um die Mitte messen (überspringt Perlenlöcher und Stift-Punkte)
+    sample = np.concatenate([dirs * p * rad for rad in (0.24, 0.32)])
     radii = np.arange(0.36, 0.49, 0.03) * p  # Bereich, in dem der Umriss runder Perlen liegt
 
+    def measure(ox, oy):
+        xs, ys = np.arange(ox, w, px), np.arange(oy, h, py)
+        colors = np.zeros((len(ys), len(xs), 3))
+        valid = np.zeros((len(ys), len(xs)), bool)
+        spread = []
+        for i, y in enumerate(ys):
+            for j, x in enumerate(xs):
+                if not (p * 0.35 <= y < h - p * 0.35 - 1 and p * 0.35 <= x < w - p * 0.35 - 1):
+                    continue  # Feld liegt nicht ganz im Bild
+                pts = np.rint(sample + (y, x)).astype(int)
+                vals = rgb[pts[:, 0], pts[:, 1]]
+                colors[i, j] = np.median(vals, 0)
+                valid[i, j] = True
+                spread.append(np.abs(vals - colors[i, j]).mean())
+        return xs, ys, colors, valid, np.mean(spread)
+
+    # Mitte vs. Zwischenraum: die Phase nehmen, bei der die Messringe am einheitlichsten sind
+    cx, cy = find_offset(gray, px, 1), find_offset(gray, py, 0)
+    xs, ys, colors, valid, _ = min((measure(ox, oy) for ox in cx for oy in cy), key=lambda m: m[4])
+
     rows, cols = len(ys), len(xs)
-    colors = np.zeros((rows, cols, 3))
-    beads = np.zeros((rows, cols), bool)
+    beads = valid.copy()
+    outlined = np.zeros_like(beads)  # weiße Perlen mit sichtbarem Umriss: sicher Perle
     for i, y in enumerate(ys):
         for j, x in enumerate(xs):
-            if not (p * 0.35 <= y < h - p * 0.35 - 1 and p * 0.35 <= x < w - p * 0.35 - 1):
-                continue  # Feld liegt nicht ganz im Bild
-            pts = np.rint(sample + (y, x)).astype(int)
-            c = np.median(rgb[pts[:, 0], pts[:, 1]], 0)
-            colors[i, j] = c
-            if c.min() > 245:
+            if valid[i, j] and colors[i, j].min() > 245:
                 # Reinweiß: nur Perle, wenn ein dunkler Kreis-Umriss drumherum ist,
                 # sonst leeres Feld / leerer Stift / Hintergrund
                 o = np.rint(dirs[:, None, :] * radii[None, :, None] + (y, x)).astype(int)
                 o = np.clip(o, 0, (h - 1, w - 1))
                 ring_min = gray[o[..., 0], o[..., 1]].min(1)  # dunkelster Punkt je Richtung
-                beads[i, j] = (ring_min < 170).mean() > 0.7
-            else:
-                beads[i, j] = True
+                beads[i, j] = outlined[i, j] = (ring_min < 170).mean() > 0.7
+
+    # Hintergrund (Papier, Tisch, ...): Felder in Randfarbe, die zusammenhängend vom Rand
+    # erreichbar sind. Gleichfarbige Perlen mitten im Motiv bleiben so erhalten.
+    near_bg = (~beads | (np.sqrt(((colors - bg) ** 2).sum(2)) < 45)) & ~outlined
+    seen = np.zeros_like(beads)
+    stack = [(i, j) for i in range(rows) for j in range(cols)
+             if (i in (0, rows - 1) or j in (0, cols - 1)) and near_bg[i, j]]
+    while stack:
+        i, j = stack.pop()
+        if seen[i, j]:
+            continue
+        seen[i, j] = True
+        beads[i, j] = False
+        for a, b in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)):
+            if 0 <= a < rows and 0 <= b < cols and near_bg[a, b] and not seen[a, b]:
+                stack.append((a, b))
 
     # Ähnliche Farben zusammenfassen (Antialiasing / Kompressionsrauschen)
     palette, labels = [], -np.ones((rows, cols), int)
@@ -140,11 +199,24 @@ def analyze(path, pitch=None):
                 labels[i, j] = len(palette) - 1
     pal = [np.median(m, 0) for _, m in palette]
 
+    # Optional auf höchstens max_colors Farben reduzieren: immer die zwei ähnlichsten mischen
+    if max_colors:
+        groups = {k: list(m) for k, (_, m) in enumerate(palette)}
+        while len(groups) > max_colors:
+            med = {g: np.median(groups[g], 0) for g in groups}
+            a, b = min(((a, b) for a in groups for b in groups if a < b),
+                       key=lambda ab: ((med[ab[0]] - med[ab[1]]) ** 2).sum())
+            if len(groups[a]) < len(groups[b]):
+                a, b = b, a
+            groups[a] += groups.pop(b)
+            labels[labels == b] = a
+        pal = [np.median(groups[k], 0) if k in groups else np.zeros(3) for k in range(len(palette))]
+
     # Auf die Bounding-Box der Perlen zuschneiden
     ii, jj = np.nonzero(beads)
     if len(ii):
         labels = labels[ii.min(): ii.max() + 1, jj.min(): jj.max() + 1]
-    return labels, pal, (px, py)
+    return labels, pal, (px, py, angle)
 
 
 def write_csvs(path, labels, pal, out_dir):
@@ -176,13 +248,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("images", nargs="+")
     ap.add_argument("--pitch", type=float, help="Rasterabstand in Pixeln (falls Auto-Erkennung danebenliegt)")
+    ap.add_argument("--farben", type=int, help="höchstens so viele Farben (fasst ähnliche zusammen, gut für Fotos)")
     ap.add_argument("--out", type=Path, help="Ausgabeordner (Standard: neben dem Bild)")
     a = ap.parse_args()
     for img in a.images:
-        labels, pal, (px, py) = analyze(img, a.pitch)
+        labels, pal, (px, py, angle) = analyze(img, a.pitch, a.farben)
         f1, f2, order, counts, hexes = write_csvs(img, labels, pal, a.out or Path(img).parent)
         print(f"{img}: Raster {labels.shape[1]}x{labels.shape[0]} (Abstand {px:.1f}px), "
-              f"{sum(counts.values())} Perlen, {len(order)} Farben")
+              f"Drehung {angle:.1f}°, {sum(counts.values())} Perlen, {len(order)} Farben")
         for k in order:
             print(f"  {hexes[k]}  {color_name(pal[k]):12s} {counts[k]:5d}")
         print(f"  -> {f1}\n  -> {f2}")
