@@ -84,7 +84,8 @@
     <div class="opts">
       <label>Max colors (optional)<input id="colors" type="number" min="1" placeholder="auto"></label>
       <label>Grid spacing in px (optional)<input id="pitch" type="number" min="4" step="0.1" placeholder="auto"></label>
-      <label>Board size, pegs per side (optional)<input id="board" type="number" min="1" placeholder="auto"></label>
+      <label>Board width, pegs (optional)<input id="boardw" type="number" min="1" placeholder="auto"></label>
+      <label>Board height, pegs (optional)<input id="boardh" type="number" min="1" placeholder="auto"></label>
     </div>
     <p style="margin:12px 0 0;font-size:.85rem;color:var(--muted)">Photos usually need “Max colors” (e.g. 5).<br>Use “Grid spacing” only if the detected grid is off.<br>With a board size the motif is placed in the board’s top-left corner.<br>On auto only the motif size is shown.</p>
   </div>
@@ -118,7 +119,12 @@ const originals = {};
 const pending = new Map();
 let nextReq = 1, activeEd = null;
 const editors = new Set();
-const boardValue = () => { const v = Number($("board").value); return v >= 1 ? Math.floor(v) : null; };
+// [width, height] in pegs, or null (auto). If only one side is given, the board is square.
+const boardValue = () => {
+  const n = (id) => { const v = Number($(id).value); return v >= 1 ? Math.floor(v) : null; };
+  const w = n("boardw"), hh = n("boardh");
+  return w || hh ? [w || hh, hh || w] : null;
+};
 let busy = false, nextId = 1;
 
 worker.onmessage = (e) => {
@@ -258,7 +264,7 @@ function render(card, m) {
   function layout() {
     rows = st.grid.length; cols = st.grid[0].length;
     const b = st.board;  // with a board size the view is padded to whole boards
-    dRows = b ? Math.ceil(rows / b) * b : rows; dCols = b ? Math.ceil(cols / b) * b : cols;
+    dRows = b ? Math.ceil(rows / b[1]) * b[1] : rows; dCols = b ? Math.ceil(cols / b[0]) * b[0] : cols;
     S = Math.max(10, Math.min(26, Math.floor((Math.min(card.clientWidth - 280, 760) - M) / dCols)));
     canvas.width = (M + dCols * S + 4) * dpr; canvas.height = (M + dRows * S + 4) * dpr;
     canvas.style.width = M + dCols * S + 4 + "px"; canvas.style.height = M + dRows * S + 4 + "px";
@@ -303,8 +309,8 @@ function render(card, m) {
     paintGrid(ctx, M, M, S, melted, true);
     if (st.board) {
       ctx.strokeStyle = "#555"; ctx.lineWidth = 2; ctx.beginPath();
-      for (let t = 0; t <= dCols; t += st.board) { ctx.moveTo(M + t * S, M - 2); ctx.lineTo(M + t * S, M + dRows * S + 1); }
-      for (let t = 0; t <= dRows; t += st.board) { ctx.moveTo(M - 2, M + t * S); ctx.lineTo(M + dCols * S + 1, M + t * S); }
+      for (let t = 0; t <= dCols; t += st.board[0]) { ctx.moveTo(M + t * S, M - 2); ctx.lineTo(M + t * S, M + dRows * S + 1); }
+      for (let t = 0; t <= dRows; t += st.board[1]) { ctx.moveTo(M - 2, M + t * S); ctx.lineTo(M + dCols * S + 1, M + t * S); }
       ctx.stroke();
     }
   }
@@ -323,7 +329,9 @@ function render(card, m) {
     return c;
   }
   function refresh() {
-    if (rows !== st.grid.length || cols !== st.grid[0].length || dRows !== (st.board ? Math.ceil(st.grid.length / st.board) * st.board : st.grid.length) || dCols !== (st.board ? Math.ceil(st.grid[0].length / st.board) * st.board : st.grid[0].length)) layout();
+    const wantR = st.board ? Math.ceil(st.grid.length / st.board[1]) * st.board[1] : st.grid.length;
+    const wantC = st.board ? Math.ceil(st.grid[0].length / st.board[0]) * st.board[0] : st.grid[0].length;
+    if (rows !== st.grid.length || cols !== st.grid[0].length || dRows !== wantR || dCols !== wantC) layout();
     draw();
     const c = counts();
     palEl.innerHTML = "";
@@ -341,8 +349,8 @@ function render(card, m) {
     const beads = c.reduce((a, b) => a + b, 0), used = c.filter(Boolean).length;
     let boardTxt = "";
     if (st.board) {
-      const nx = Math.ceil(cols / st.board), ny = Math.ceil(rows / st.board);
-      boardTxt = nx * ny === 1 ? ` · fits on 1 board ${st.board}×${st.board}` : ` · needs ${nx} × ${ny} = ${nx * ny} boards ${st.board}×${st.board}`;
+      const [bw, bh] = st.board, nx = Math.ceil(cols / bw), ny = Math.ceil(rows / bh);
+      boardTxt = nx * ny === 1 ? ` · fits on 1 board ${bw}×${bh}` : ` · needs ${nx} × ${ny} = ${nx * ny} boards ${bw}×${bh}`;
     }
     statsEl.textContent = `${cols} × ${rows} pegs · ${beads} beads · ${used} colors${boardTxt}`;
     card.querySelectorAll("[data-tool]").forEach((b) => b.classList.toggle("on", b.dataset.tool === tool));
@@ -422,8 +430,8 @@ function render(card, m) {
   // Downloads: the original analysis files, or freshly rendered ones after edits.
   let exported = null;
   async function ensureFiles() {
-    if (!dirty && st.board === board0) return files;
-    const key = snap() + "|" + st.board;
+    if (!dirty && JSON.stringify(st.board) === JSON.stringify(board0)) return files;
+    const key = snap() + "|" + JSON.stringify(st.board);
     if (exported && exported.key === key) return exported.files;
     const reqId = "e" + nextReq++;
     const f = await new Promise((res, rej) => {
@@ -492,7 +500,7 @@ function render(card, m) {
   refresh();
 }
 
-$("board").addEventListener("input", () => editors.forEach((ed) => ed.setBoard(boardValue())));
+["boardw", "boardh"].forEach((id) => $(id).addEventListener("input", () => editors.forEach((ed) => ed.setBoard(boardValue()))));
 
 document.addEventListener("keydown", (e) => {
   if (modal.classList.contains("open") || !activeEd) return;
@@ -573,7 +581,7 @@ async function pump() {
   const { id, file } = queue.shift();
   const num = (el) => (el.value === "" ? null : Number(el.value));
   const bytes = await file.arrayBuffer();
-  worker.postMessage({ id, name: file.name, bytes, pitch: num($("pitch")), colors: num($("colors")), board: num($("board")) }, [bytes]);
+  worker.postMessage({ id, name: file.name, bytes, pitch: num($("pitch")), colors: num($("colors")), board: boardValue() }, [bytes]);
 }
 
 function add(files) {

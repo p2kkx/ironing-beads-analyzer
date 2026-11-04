@@ -24,7 +24,7 @@ python3 beads.py IMAGE [IMAGE ...] [options]
 |-------------------|---------|
 | `--colors N`      | at most N colors, similar ones are merged. Almost always useful for **photos** |
 | `--pitch PX`      | distance between two beads in pixels, if the automatic grid detection is off |
-| `--board PEGS`    | pegs per side of your pegboard. The preview then shows the motif in the board's top-left corner and how many boards you need. Default: auto, the size is taken from the motif |
+| `--board W[xH]`   | size of your pegboard in pegs, width x height (one number = square, e.g. `29` or `20x15`). The preview then shows the motif in the board's top-left corner and how many boards you need. Default: auto, the size is taken from the motif |
 | `--out FOLDER`    | output folder (default: next to the image) |
 | `--no-viewer`     | do not open the preview automatically at the end |
 | `-h`, `--help`    | show help. On an invalid invocation it is shown automatically together with an error message |
