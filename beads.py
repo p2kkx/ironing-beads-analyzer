@@ -436,6 +436,35 @@ class HelpfulParser(argparse.ArgumentParser):
         self.exit(2, f"\nError: {message}\n")
 
 
+def process(img, out_dir, pitch=None, max_colors=None, board=29):
+    """Analyze one image and write all output files into out_dir.
+
+    Returns (summary_lines, files) where files maps "irb", "colors", "grid", "preview" to paths."""
+    out_dir = Path(out_dir)
+    labels, pal, (px, py, angle) = analyze(img, pitch, max_colors)
+    f1, f2, order, counts, hexes = write_csvs(img, labels, pal, out_dir)
+    f3 = out_dir / f"{Path(img).stem}.irb"
+    write_irb(f3, labels, pal, order, counts, {
+        "title": Path(img).stem,
+        "source": Path(img).name,
+        "width": labels.shape[1],
+        "height": labels.shape[0],
+        "beads": sum(counts.values()),
+        "colors": len(order),
+        "pitch_px": round(float(px), 2),
+        "rotation_deg": round(angle, 2),
+        "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generator": "beads.py",
+    })
+    f4 = out_dir / f"{Path(img).stem}_preview.png"
+    render_preview(f4, Path(img).stem, labels, pal, order, counts, board)
+    summary = [f"{img}: grid {labels.shape[1]}x{labels.shape[0]} (spacing {px:.1f}px), "
+               f"rotation {angle:.1f}°, {sum(counts.values())} beads, {len(order)} colors"]
+    summary += [f"  {hexes[k]}  {color_name(pal[k]):12s} {counts[k]:5d}" for k in order]
+    summary += [f"  {line}" for line in board_info(labels.shape[1], labels.shape[0], board)]
+    return summary, {"irb": f3, "colors": f1, "grid": f2, "preview": f4}
+
+
 def main():
     ap = HelpfulParser(prog="beads.py", description=__doc__.split("Usage:")[0],
                        epilog=EXAMPLES, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -463,36 +492,14 @@ def main():
     previews, failed = [], 0
     for img in a.images:
         try:
-            labels, pal, (px, py, angle) = analyze(img, a.pitch, a.colors)
+            summary, files = process(img, a.out or Path(img).parent, a.pitch, a.colors, a.board)
         except Exception as e:  # broken image, no grid detected, ...
             print(f"{img}: could not be analyzed ({type(e).__name__}: {e})")
             failed += 1
             continue
-        out_dir = a.out or Path(img).parent
-        f1, f2, order, counts, hexes = write_csvs(img, labels, pal, out_dir)
-        f3 = out_dir / f"{Path(img).stem}.irb"
-        write_irb(f3, labels, pal, order, counts, {
-            "title": Path(img).stem,
-            "source": Path(img).name,
-            "width": labels.shape[1],
-            "height": labels.shape[0],
-            "beads": sum(counts.values()),
-            "colors": len(order),
-            "pitch_px": round(float(px), 2),
-            "rotation_deg": round(angle, 2),
-            "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "generator": "beads.py",
-        })
-        f4 = out_dir / f"{Path(img).stem}_preview.png"
-        render_preview(f4, Path(img).stem, labels, pal, order, counts, a.board)
-        previews.append(f4)
-        print(f"{img}: grid {labels.shape[1]}x{labels.shape[0]} (spacing {px:.1f}px), "
-              f"rotation {angle:.1f}°, {sum(counts.values())} beads, {len(order)} colors")
-        for k in order:
-            print(f"  {hexes[k]}  {color_name(pal[k]):12s} {counts[k]:5d}")
-        for line in board_info(labels.shape[1], labels.shape[0], a.board):
-            print(f"  {line}")
-        print(f"  -> {f3}\n  -> {f1}\n  -> {f2}\n  -> {f4}")
+        previews.append(files["preview"])
+        print("\n".join(summary))
+        print("\n".join(f"  -> {files[k]}" for k in ("irb", "colors", "grid", "preview")))
 
     if previews and not a.no_viewer:
         open_viewer(previews)

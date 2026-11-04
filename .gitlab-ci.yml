@@ -1,0 +1,12 @@
+# Publishes site/ plus beads.py to GitLab Pages.
+pages:
+  image: busybox
+  script:
+    - mkdir public
+    - cp -r site/. public/
+    - cp beads.py public/
+  artifacts:
+    paths:
+      - public
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ironing Bead Analyzer</title>
+<style>
+  :root { --bg:#fafafa; --fg:#1b1b1f; --muted:#666; --card:#fff; --line:#ddd; --accent:#2b6cb0; --accent-fg:#fff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#17181b; --fg:#e8e8ec; --muted:#9a9aa3; --card:#212227; --line:#3a3b42; --accent:#6aa5e8; --accent-fg:#111; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, sans-serif; }
+  main { max-width:960px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { margin:0 0 4px; font-size:1.7rem; }
+  p.lead { margin:0 0 20px; color:var(--muted); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  #drop { border:2px dashed var(--line); border-radius:10px; padding:28px 16px; text-align:center; cursor:pointer; color:var(--muted); }
+  #drop.over { border-color:var(--accent); color:var(--fg); }
+  .opts { display:flex; flex-wrap:wrap; gap:16px; margin-top:14px; }
+  label { display:flex; flex-direction:column; font-size:.85rem; color:var(--muted); gap:4px; }
+  input[type=number] { width:130px; padding:6px 8px; font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
+  button, a.btn { display:inline-block; padding:7px 14px; font:inherit; font-size:.9rem; color:var(--accent-fg); background:var(--accent); border:0; border-radius:6px; cursor:pointer; text-decoration:none; }
+  button:disabled { opacity:.5; cursor:default; }
+  a.btn.alt { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+  #status { color:var(--muted); font-size:.9rem; min-height:1.4em; margin:8px 0; }
+  .result h2 { margin:0 0 10px; font-size:1.05rem; word-break:break-all; }
+  .result img { max-width:100%; height:auto; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  .dl { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+  pre { margin:0; overflow-x:auto; font-size:.8rem; color:var(--muted); }
+  .err { color:#c53030; }
+  footer { color:var(--muted); font-size:.85rem; }
+  footer a { color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Ironing Bead Analyzer</h1>
+  <p class="lead">Drop an image of an ironing-bead template or a photo of finished beads. You get the pattern, color counts and board size, right in your browser. Nothing is uploaded.</p>
+
+  <div class="card">
+    <div id="drop" tabindex="0">Drop images here or click to choose (PNG, JPG, …)</div>
+    <input id="file" type="file" accept="image/*" multiple hidden>
+    <div class="opts">
+      <label>Max colors (optional)<input id="colors" type="number" min="1" placeholder="auto"></label>
+      <label>Grid spacing in px (optional)<input id="pitch" type="number" min="4" step="0.1" placeholder="auto"></label>
+      <label>Pegs per board side<input id="board" type="number" min="1" value="29"></label>
+    </div>
+    <p style="margin:12px 0 0;font-size:.85rem;color:var(--muted)">Photos usually need “Max colors” (e.g. 5). Use “Grid spacing” only if the detected grid is off.</p>
+  </div>
+
+  <div id="status"></div>
+  <div id="results"></div>
+
+  <footer>
+    The analysis is the same <code>beads.py</code> as the command-line tool, running in WebAssembly (Pyodide).
+    The first run downloads about 15 MB. File format: <a href="https://gitlab.com/longman3/ironing-beads-analyzer/-/blob/main/IRB-FORMAT.md">IRB-FORMAT.md</a>.
+  </footer>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const worker = new Worker("worker.js");
+const queue = [];
+let busy = false, nextId = 1;
+
+worker.onmessage = (e) => {
+  const m = e.data;
+  if (m.type === "status") { $("status").textContent = m.text; return; }
+  const card = $("r" + m.id);
+  if (m.type === "error") {
+    card.innerHTML = `<h2></h2><p class="err"></p>`;
+    card.querySelector("h2").textContent = m.name;
+    card.querySelector("p").textContent = "Could not analyze this image: " + m.message;
+  } else {
+    render(card, m);
+  }
+  busy = false;
+  $("status").textContent = "";
+  pump();
+};
+worker.onerror = (e) => { $("status").textContent = "Error: " + e.message; busy = false; };
+
+function blobUrl(f, type) { return URL.createObjectURL(new Blob([f.bytes], { type })); }
+
+function render(card, m) {
+  const f = m.files;
+  const types = { irb: "text/plain", colors: "text/csv", grid: "text/csv", preview: "image/png" };
+  const labels = { preview: "Download PNG", irb: "Download .irb", colors: "Colors CSV", grid: "Grid CSV" };
+  card.innerHTML = `<h2></h2><img alt="Pattern preview"><div class="dl"></div><pre></pre>`;
+  card.querySelector("h2").textContent = m.name;
+  card.querySelector("img").src = blobUrl(f.preview, "image/png");
+  card.querySelector("pre").textContent = m.summary.replace(/^.*?: grid/, "Grid");
+  for (const k of ["preview", "irb", "colors", "grid"]) {
+    const a = document.createElement("a");
+    a.className = "btn" + (k === "preview" ? "" : " alt");
+    a.href = blobUrl(f[k], types[k]);
+    a.download = f[k].name;
+    a.textContent = labels[k];
+    card.querySelector(".dl").append(a);
+  }
+}
+
+async function pump() {
+  if (busy || !queue.length) return;
+  busy = true;
+  const { id, file } = queue.shift();
+  const num = (el) => (el.value === "" ? null : Number(el.value));
+  const bytes = await file.arrayBuffer();
+  worker.postMessage({ id, name: file.name, bytes, pitch: num($("pitch")), colors: num($("colors")) , board: num($("board")) || 29 }, [bytes]);
+}
+
+function add(files) {
+  for (const file of files) {
+    if (!file.type.startsWith("image/")) continue;
+    const id = nextId++;
+    const card = document.createElement("div");
+    card.className = "card result";
+    card.id = "r" + id;
+    card.innerHTML = `<h2></h2><p style="color:var(--muted)">Waiting…</p>`;
+    card.querySelector("h2").textContent = file.name;
+    $("results").prepend(card);
+    queue.push({ id, file });
+  }
+  pump();
+}
+
+const drop = $("drop");
+drop.onclick = () => $("file").click();
+drop.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") $("file").click(); };
+$("file").onchange = (e) => { add(e.target.files); e.target.value = ""; };
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); add(e.dataTransfer.files); };
+</script>
+</body>
+</html>
