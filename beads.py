@@ -302,17 +302,20 @@ def read_irb(path):
     return meta, palette, grid
 
 
-def board_info(w, h, board):
-    """Text about the required pegboard."""
-    nx, ny = -(-w // board), -(-h // board)
+def board_info(w, h, board=None):
+    """Text about the size of the motif and, if a board size is given, the boards it needs.
+
+    board=None means "auto": only the motif size, no pegboard format is assumed."""
     cm = lambda v: f"{v:.1f}"
     lines = [f"Motif: {w} x {h} pegs",
              f"approx. {cm(w * 0.5)} x {cm(h * 0.5)} cm (Midi, 5 mm)",
              f"approx. {cm(w * 0.25)} x {cm(h * 0.25)} cm (Mini, 2.5 mm)"]
-    if nx * ny == 1:
-        lines.append(f"fits on 1 board {board}x{board}")
-    else:
-        lines.append(f"needs {nx} x {ny} = {nx * ny} boards {board}x{board}")
+    if board:
+        nx, ny = -(-w // board), -(-h // board)
+        if nx * ny == 1:
+            lines.append(f"fits on 1 board {board}x{board}")
+        else:
+            lines.append(f"needs {nx} x {ny} = {nx * ny} boards {board}x{board}")
     return lines
 
 
@@ -327,15 +330,23 @@ def _font(size, bold=False):
     return ImageFont.load_default(size=size)
 
 
-def render_preview(path, title, labels, pal, order, counts, board):
-    """Preview image: pattern on the left, legend (colors, counts, board size) on the right."""
+def render_preview(path, title, labels, pal, order, counts, board=None):
+    """Preview image: pattern on the left, legend (colors, counts, size) on the right.
+
+    With a board size, the motif is placed in the top-left corner of the needed boards
+    and the board edges are drawn. Without one, only the motif is shown."""
     from PIL import ImageDraw
     rows, cols = labels.shape
+    info = board_info(cols, rows, board)
+    if board:
+        ny, nx = -(-rows // board), -(-cols // board)
+        padded = -np.ones((ny * board, nx * board), int)
+        padded[:rows, :cols] = labels
+        labels, (rows, cols) = padded, padded.shape
     S, M = 22, 34                      # cell size, margin for coordinates
     f_small, f, f_bold, f_title = _font(11), _font(15), _font(15, True), _font(20, True)
     sym = {k: IRB_SYMBOLS[n] if n < len(IRB_SYMBOLS) else "?" for n, k in enumerate(order)}
 
-    info = board_info(cols, rows, board)
     legend_w = 330
     legend_h = 60 + 30 * len(order) + 40 + 24 * len(info) + 20
     W = M + cols * S + 20 + legend_w
@@ -351,6 +362,11 @@ def render_preview(path, title, labels, pal, order, counts, board):
         if (i + 1) % 5 == 0 or i == 0:
             d.text((M - 6, M + i * S + S / 2), str(i + 1), fill="#888", font=f_small, anchor="rm")
     d.rectangle([M - 2, M - 2, M + cols * S + 1, M + rows * S + 1], outline="#ccc")
+    if board:  # board edges
+        for t in range(0, cols + 1, board):
+            d.line([M + t * S, M - 2, M + t * S, M + rows * S + 1], fill="#555", width=2)
+        for t in range(0, rows + 1, board):
+            d.line([M - 2, M + t * S, M + cols * S + 1, M + t * S], fill="#555", width=2)
     for i in range(rows):
         for j in range(cols):
             x, y, k = M + j * S, M + i * S, labels[i, j]
@@ -436,7 +452,7 @@ class HelpfulParser(argparse.ArgumentParser):
         self.exit(2, f"\nError: {message}\n")
 
 
-def process(img, out_dir, pitch=None, max_colors=None, board=29):
+def process(img, out_dir, pitch=None, max_colors=None, board=None):
     """Analyze one image and write all output files into out_dir.
 
     Returns (summary_lines, files) where files maps "irb", "colors", "grid", "preview" to paths."""
@@ -473,8 +489,9 @@ def main():
                     help="at most N colors (merges similar ones, good for photos)")
     ap.add_argument("--pitch", type=float, metavar="PX",
                     help="grid spacing in pixels, if the automatic detection is off")
-    ap.add_argument("--board", type=int, default=29, metavar="PEGS",
-                    help="pegs per side of a pegboard (default: 29)")
+    ap.add_argument("--board", type=int, metavar="PEGS",
+                    help="pegs per side of your pegboard; the motif is placed in its top-left corner "
+                         "(default: auto, size taken from the motif)")
     ap.add_argument("--out", type=Path, metavar="FOLDER", help="output folder (default: next to the image)")
     ap.add_argument("--no-viewer", action="store_true", help="do not open the preview automatically")
     a = ap.parse_args()
@@ -483,7 +500,7 @@ def main():
         ap.error("--colors must be at least 1")
     if a.pitch is not None and a.pitch < 4:
         ap.error("--pitch must be at least 4 pixels")
-    if a.board < 1:
+    if a.board is not None and a.board < 1:
         ap.error("--board must be at least 1")
     missing = [i for i in a.images if not Path(i).is_file()]
     if missing:
