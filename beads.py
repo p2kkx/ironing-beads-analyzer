@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Bügelperlen-Vorlage oder -Foto analysieren -> Farbliste, Raster, Vorschau.
+"""Analyze an ironing-bead template or photo -> color list, grid, preview.
 
-Erkennt das Raster automatisch (Kreis-Perlen auf Stiftplatte oder Kästchen-Raster),
-liest pro Feld die Farbe aus und schreibt:
-  <bild>.irb         alles in einer Textdatei (Format: siehe IRB-FORMAT.md)
-  <bild>_farben.csv  Farbe, Hex, Anzahl (sortiert nach Anzahl)
-  <bild>_raster.csv  das Muster Zeile für Zeile (Farbnummer pro Feld, leer = keine Perle)
-  <bild>_vorschau.png  Vorschau mit Legende (Farben, Anzahl) und Board-Größe
+Detects the grid automatically (round beads on a pegboard, or a square-cell grid),
+reads the color of each cell and writes:
+  <image>.irb           everything in one text file (format: see IRB-FORMAT.md)
+  <image>_colors.csv    color, hex, count (sorted by count)
+  <image>_grid.csv      the pattern row by row (color number per cell, empty = no bead)
+  <image>_preview.png   preview with legend (colors, counts) and board size
 
-Benutzung:  python3 beads.py bild.png [weitere.png ...] [--farben 5] [--pitch 23.5] [--out ordner]
+Usage:  python3 beads.py image.png [more.png ...] [--colors 5] [--pitch 23.5] [--out folder]
 """
 import argparse
 import csv
@@ -19,20 +19,20 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-# Grobe Farbnamen, nur damit man in der CSV nicht nur Hex-Codes sieht.
+# Rough color names, just so the CSV shows more than hex codes.
 NAMES = {
-    "Weiß": (255, 255, 255), "Schwarz": (0, 0, 0), "Grau": (128, 128, 128),
-    "Hellgrau": (200, 200, 200), "Dunkelgrau": (90, 90, 90), "Anthrazit": (45, 45, 50),
-    "Rot": (220, 20, 20), "Dunkelrot": (130, 0, 0), "Weinrot": (180, 30, 40),
-    "Rosa": (240, 170, 170), "Altrosa": (220, 160, 160), "Pink": (240, 100, 160),
-    "Lachs": (250, 150, 120), "Hautfarbe": (240, 200, 160), "Apricot": (250, 200, 180),
-    "Orange": (250, 140, 30), "Hellorange": (250, 170, 90), "Gelb": (250, 220, 0),
-    "Goldgelb": (250, 170, 0), "Ocker": (200, 130, 50), "Braun": (130, 70, 30),
-    "Hellbraun": (180, 120, 70), "Beige": (230, 210, 170),
-    "Grün": (40, 160, 60), "Hellgrün": (140, 210, 90), "Dunkelgrün": (20, 90, 40),
-    "Türkis": (60, 200, 180), "Petrol": (0, 140, 130), "Hellblau": (130, 190, 240),
-    "Blau": (30, 90, 200), "Dunkelblau": (20, 30, 110), "Lila": (130, 60, 170), "Dunkellila": (75, 25, 80),
-    "Flieder": (190, 160, 220),
+    "White": (255, 255, 255), "Black": (0, 0, 0), "Gray": (128, 128, 128),
+    "Light gray": (200, 200, 200), "Dark gray": (90, 90, 90), "Anthracite": (45, 45, 50),
+    "Red": (220, 20, 20), "Dark red": (130, 0, 0), "Burgundy": (180, 30, 40),
+    "Pink": (240, 170, 170), "Dusty pink": (220, 160, 160), "Magenta": (240, 100, 160),
+    "Salmon": (250, 150, 120), "Skin": (240, 200, 160), "Apricot": (250, 200, 180),
+    "Orange": (250, 140, 30), "Light orange": (250, 170, 90), "Yellow": (250, 220, 0),
+    "Golden yellow": (250, 170, 0), "Ochre": (200, 130, 50), "Brown": (130, 70, 30),
+    "Light brown": (180, 120, 70), "Beige": (230, 210, 170),
+    "Green": (40, 160, 60), "Light green": (140, 210, 90), "Dark green": (20, 90, 40),
+    "Turquoise": (60, 200, 180), "Teal": (0, 140, 130), "Light blue": (130, 190, 240),
+    "Blue": (30, 90, 200), "Dark blue": (20, 30, 110), "Purple": (130, 60, 170), "Dark purple": (75, 25, 80),
+    "Lilac": (190, 160, 220),
 }
 NAME_ARR = np.array(list(NAMES.values()), float)
 NAME_KEYS = list(NAMES)
@@ -43,7 +43,7 @@ def color_name(rgb):
 
 
 def find_pitch(gray, axis):
-    """Rasterabstand in Pixeln entlang einer Achse (Autokorrelation der Kanten)."""
+    """Grid spacing in pixels along one axis (autocorrelation of the edges)."""
     sig = np.abs(np.diff(gray, axis=axis)).mean(axis=1 - axis)
     sig = sig - sig.mean()
     ac = np.correlate(sig, sig, "full")[len(sig) - 1:]
@@ -51,8 +51,8 @@ def find_pitch(gray, axis):
     lo, hi = 6, min(150, len(ac) // 3)
     peaks = [i for i in range(lo, hi) if ac[i] >= ac[i - 1] and ac[i] >= ac[i + 1]]
     best = max(ac[i] for i in peaks)
-    p = next(i for i in peaks if ac[i] > 0.6 * best)  # kleinste starke Periode
-    # Subpixel-Verfeinerung: Periode wählen, deren Vielfache k*p alle auf Peaks liegen
+    p = next(i for i in peaks if ac[i] > 0.6 * best)  # smallest strong period
+    # Subpixel refinement: pick the period whose multiples k*p all land on peaks
     lags = np.arange(len(ac))
     cands = np.arange(p - 1.5, p + 1.5, 0.01)
     scores = [np.interp(np.arange(c, len(ac) * 0.6, c), lags, ac).mean() for c in cands]
@@ -60,8 +60,8 @@ def find_pitch(gray, axis):
 
 
 def find_offset(gray, pitch, axis):
-    """Lage der Feldmitten: Symmetriezentrum des über eine Periode gefalteten Kantenprofils.
-    Symmetrisch sind Mitte und Feldgrenze; die Mitte ist die kantenärmere der beiden."""
+    """Position of the cell centers: symmetry center of the edge profile folded over one period.
+    Both the center and the cell boundary are symmetric; the center is the one with fewer edges."""
     edge = np.abs(np.diff(gray, axis=axis)).mean(axis=1 - axis)
     nb = int(round(pitch * 4))
     pos = (np.arange(len(edge)) + 0.5) % pitch / pitch * nb
@@ -79,7 +79,7 @@ def find_offset(gray, pitch, axis):
 
 
 def crop_board(rgb):
-    """Dunkle Fenster-/Bildschirmränder außen abschneiden (nur von den Kanten her)."""
+    """Cut off dark window/screen borders on the outside (from the edges inward only)."""
     dark = rgb.mean(2) < 80
     rows, cols = dark.mean(1) > 0.6, dark.mean(0) > 0.6
     t, b, l, r = 0, len(rows), 0, len(cols)
@@ -91,14 +91,14 @@ def crop_board(rgb):
 
 
 def find_rotation(gray):
-    """Drehwinkel (Grad, -10..10), bei dem Zeilen/Spalten am deutlichsten periodisch sind."""
+    """Rotation angle (degrees, -10..10) at which rows/columns are most clearly periodic."""
     img = Image.fromarray(gray.astype(np.uint8))
     h, w = gray.shape
     fill = int(np.median(gray))
 
     def score(a):
         r = np.asarray(img.rotate(a, resample=Image.BILINEAR, fillcolor=fill)).astype(float)
-        r = r[h // 6: -h // 6, w // 6: -w // 6]  # Mitte, damit Füllecken nicht stören
+        r = r[h // 6: -h // 6, w // 6: -w // 6]  # center only, so filled corners do not interfere
         sc = 0.0
         for ax in (0, 1):
             e = np.abs(np.diff(r, axis=ax)).mean(axis=1 - ax)
@@ -133,9 +133,9 @@ def analyze(path, pitch=None, max_colors=None):
     p = min(px, py)
     ang = np.linspace(0, 2 * np.pi, 24, endpoint=False)
     dirs = np.stack([np.sin(ang), np.cos(ang)], 1)
-    # Farbe auf einem Ring um die Mitte messen (überspringt Perlenlöcher und Stift-Punkte)
+    # Measure color on a ring around the center (skips bead holes and peg dots)
     sample = np.concatenate([dirs * p * rad for rad in (0.24, 0.32)])
-    radii = np.arange(0.36, 0.49, 0.03) * p  # Bereich, in dem der Umriss runder Perlen liegt
+    radii = np.arange(0.36, 0.49, 0.03) * p  # range where the outline of round beads lies
 
     def measure(ox, oy):
         xs, ys = np.arange(ox, w, px), np.arange(oy, h, py)
@@ -145,7 +145,7 @@ def analyze(path, pitch=None, max_colors=None):
         for i, y in enumerate(ys):
             for j, x in enumerate(xs):
                 if not (p * 0.35 <= y < h - p * 0.35 - 1 and p * 0.35 <= x < w - p * 0.35 - 1):
-                    continue  # Feld liegt nicht ganz im Bild
+                    continue  # cell is not fully inside the image
                 pts = np.rint(sample + (y, x)).astype(int)
                 vals = rgb[pts[:, 0], pts[:, 1]]
                 colors[i, j] = np.median(vals, 0)
@@ -153,25 +153,25 @@ def analyze(path, pitch=None, max_colors=None):
                 spread.append(np.abs(vals - colors[i, j]).mean())
         return xs, ys, colors, valid, np.mean(spread)
 
-    # Mitte vs. Zwischenraum: die Phase nehmen, bei der die Messringe am einheitlichsten sind
+    # Center vs. gap: take the phase where the measuring rings are most uniform
     cx, cy = find_offset(gray, px, 1), find_offset(gray, py, 0)
     xs, ys, colors, valid, _ = min((measure(ox, oy) for ox in cx for oy in cy), key=lambda m: m[4])
 
     rows, cols = len(ys), len(xs)
     beads = valid.copy()
-    outlined = np.zeros_like(beads)  # weiße Perlen mit sichtbarem Umriss: sicher Perle
+    outlined = np.zeros_like(beads)  # white beads with a visible outline: definitely a bead
     for i, y in enumerate(ys):
         for j, x in enumerate(xs):
             if valid[i, j] and colors[i, j].min() > 245:
-                # Reinweiß: nur Perle, wenn ein dunkler Kreis-Umriss drumherum ist,
-                # sonst leeres Feld / leerer Stift / Hintergrund
+                # Pure white: only a bead if a dark circular outline surrounds it,
+                # otherwise empty cell / empty peg / background
                 o = np.rint(dirs[:, None, :] * radii[None, :, None] + (y, x)).astype(int)
                 o = np.clip(o, 0, (h - 1, w - 1))
-                ring_min = gray[o[..., 0], o[..., 1]].min(1)  # dunkelster Punkt je Richtung
+                ring_min = gray[o[..., 0], o[..., 1]].min(1)  # darkest point per direction
                 beads[i, j] = outlined[i, j] = (ring_min < 170).mean() > 0.7
 
-    # Hintergrund (Papier, Tisch, ...): Felder in Randfarbe, die zusammenhängend vom Rand
-    # erreichbar sind. Gleichfarbige Perlen mitten im Motiv bleiben so erhalten.
+    # Background (paper, table, ...): cells in the border color that are connected to the
+    # border. Same-colored beads in the middle of the motif are kept this way.
     near_bg = (~beads | (np.sqrt(((colors - bg) ** 2).sum(2)) < 45)) & ~outlined
     seen = np.zeros_like(beads)
     stack = [(i, j) for i in range(rows) for j in range(cols)
@@ -186,7 +186,7 @@ def analyze(path, pitch=None, max_colors=None):
             if 0 <= a < rows and 0 <= b < cols and near_bg[a, b] and not seen[a, b]:
                 stack.append((a, b))
 
-    # Ähnliche Farben zusammenfassen (Antialiasing / Kompressionsrauschen)
+    # Merge similar colors (antialiasing / compression noise)
     palette, labels = [], -np.ones((rows, cols), int)
     for i in range(rows):
         for j in range(cols):
@@ -203,7 +203,7 @@ def analyze(path, pitch=None, max_colors=None):
                 labels[i, j] = len(palette) - 1
     pal = [np.median(m, 0) for _, m in palette]
 
-    # Optional auf höchstens max_colors Farben reduzieren: immer die zwei ähnlichsten mischen
+    # Optionally reduce to at most max_colors colors: always merge the two most similar
     if max_colors:
         groups = {k: list(m) for k, (_, m) in enumerate(palette)}
         while len(groups) > max_colors:
@@ -216,7 +216,7 @@ def analyze(path, pitch=None, max_colors=None):
             labels[labels == b] = a
         pal = [np.median(groups[k], 0) if k in groups else np.zeros(3) for k in range(len(palette))]
 
-    # Auf die Bounding-Box der Perlen zuschneiden
+    # Crop to the bounding box of the beads
     ii, jj = np.nonzero(beads)
     if len(ii):
         labels = labels[ii.min(): ii.max() + 1, jj.min(): jj.max() + 1]
@@ -228,19 +228,19 @@ def write_csvs(path, labels, pal, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     counts = {k: int((labels == k).sum()) for k in range(len(pal))}
     order = sorted((k for k in counts if counts[k]), key=lambda k: -counts[k])
-    num = {k: n + 1 for n, k in enumerate(order)}  # Farbnummern 1..N nach Häufigkeit
+    num = {k: n + 1 for n, k in enumerate(order)}  # color numbers 1..N by frequency
 
     hexes = {k: "#%02X%02X%02X" % tuple(int(v) for v in pal[k]) for k in order}
-    f1 = out_dir / f"{stem}_farben.csv"
+    f1 = out_dir / f"{stem}_colors.csv"
     with open(f1, "w", newline="", encoding="utf-8") as f:
         wr = csv.writer(f, delimiter=";")
-        wr.writerow(["Nr", "Farbe", "Hex", "R", "G", "B", "Anzahl"])
+        wr.writerow(["No", "Color", "Hex", "R", "G", "B", "Count"])
         for k in order:
             rr, gg, bb = (int(v) for v in pal[k])
             wr.writerow([num[k], color_name(pal[k]), hexes[k], rr, gg, bb, counts[k]])
-        wr.writerow(["", "Summe", "", "", "", "", sum(counts.values())])
+        wr.writerow(["", "Total", "", "", "", "", sum(counts.values())])
 
-    f2 = out_dir / f"{stem}_raster.csv"
+    f2 = out_dir / f"{stem}_grid.csv"
     with open(f2, "w", newline="", encoding="utf-8") as f:
         wr = csv.writer(f, delimiter=";")
         for row in labels:
@@ -252,10 +252,10 @@ IRB_SYMBOLS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
 
 def write_irb(path, labels, pal, order, counts, meta):
-    """Schreibt das Muster als .irb (Spezifikation: IRB-FORMAT.md)."""
+    """Write the pattern as .irb (specification: IRB-FORMAT.md)."""
     if len(order) > len(IRB_SYMBOLS):
-        raise SystemExit(f"{len(order)} Farben passen nicht ins .irb-Format (max. {len(IRB_SYMBOLS)}); "
-                         "--farben benutzen")
+        raise SystemExit(f"{len(order)} colors do not fit the .irb format (max. {len(IRB_SYMBOLS)}); "
+                         "use --colors")
     sym = {k: IRB_SYMBOLS[n] for n, k in enumerate(order)}
     lines = ["IRB 1", "", "[meta]"]
     lines += [f"{k} = {v}" for k, v in meta.items()]
@@ -268,10 +268,10 @@ def write_irb(path, labels, pal, order, counts, meta):
 
 
 def read_irb(path):
-    """Liest eine .irb-Datei -> (meta: dict, palette: {symbol: (hex, count, name)}, grid: [str])."""
+    """Reads an .irb file -> (meta: dict, palette: {symbol: (hex, count, name)}, grid: [str])."""
     lines = Path(path).read_text(encoding="utf-8-sig").splitlines()
     if not lines or lines[0].split()[:1] != ["IRB"] or lines[0].split()[1:2] != ["1"]:
-        raise ValueError("keine IRB-1-Datei")
+        raise ValueError("not an IRB 1 file")
     meta, palette, grid, section = {}, {}, [], None
     for line in lines[1:]:
         t = line.strip()
@@ -288,31 +288,31 @@ def read_irb(path):
             palette[parts[0]] = (parts[1].upper(), int(parts[2]), parts[3] if len(parts) > 3 else "")
         elif section == "grid" and t:
             grid.append(t)
-    # Validierung nach IRB-FORMAT.md, Abschnitt 5
+    # Validation per IRB-FORMAT.md, section 5
     if not grid:
-        raise ValueError("[grid] fehlt oder ist leer")
+        raise ValueError("[grid] is missing or empty")
     for s_, (hx, _, _) in palette.items():
         if len(s_) != 1 or s_ not in IRB_SYMBOLS or not re.fullmatch(r"#[0-9A-F]{6}", hx):
-            raise ValueError(f"ungültiger Paletteneintrag: {s_} {hx}")
+            raise ValueError(f"invalid palette entry: {s_} {hx}")
     if len({len(r) for r in grid}) != 1:
-        raise ValueError("Rasterzeilen sind unterschiedlich lang")
+        raise ValueError("grid rows have different lengths")
     bad = set("".join(grid)) - set(palette) - {"."}
     if bad:
-        raise ValueError(f"unbekannte Symbole im Raster: {''.join(sorted(bad))}")
+        raise ValueError(f"unknown symbols in grid: {''.join(sorted(bad))}")
     return meta, palette, grid
 
 
 def board_info(w, h, board):
-    """Text zur benötigten Stiftplatte."""
+    """Text about the required pegboard."""
     nx, ny = -(-w // board), -(-h // board)
-    cm = lambda v: f"{v:.1f}".replace(".", ",")
-    lines = [f"Motiv: {w} x {h} Stifte",
-             f"ca. {cm(w * 0.5)} x {cm(h * 0.5)} cm (Midi, 5 mm)",
-             f"ca. {cm(w * 0.25)} x {cm(h * 0.25)} cm (Mini, 2,5 mm)"]
+    cm = lambda v: f"{v:.1f}"
+    lines = [f"Motif: {w} x {h} pegs",
+             f"approx. {cm(w * 0.5)} x {cm(h * 0.5)} cm (Midi, 5 mm)",
+             f"approx. {cm(w * 0.25)} x {cm(h * 0.25)} cm (Mini, 2.5 mm)"]
     if nx * ny == 1:
-        lines.append(f"passt auf 1 Board {board}x{board}")
+        lines.append(f"fits on 1 board {board}x{board}")
     else:
-        lines.append(f"braucht {nx} x {ny} = {nx * ny} Boards {board}x{board}")
+        lines.append(f"needs {nx} x {ny} = {nx * ny} boards {board}x{board}")
     return lines
 
 
@@ -328,10 +328,10 @@ def _font(size, bold=False):
 
 
 def render_preview(path, title, labels, pal, order, counts, board):
-    """Vorschaubild: Muster links, Legende (Farben, Anzahl, Board-Größe) rechts."""
+    """Preview image: pattern on the left, legend (colors, counts, board size) on the right."""
     from PIL import ImageDraw
     rows, cols = labels.shape
-    S, M = 22, 34                      # Feldgröße, Rand für Koordinaten
+    S, M = 22, 34                      # cell size, margin for coordinates
     f_small, f, f_bold, f_title = _font(11), _font(15), _font(15, True), _font(20, True)
     sym = {k: IRB_SYMBOLS[n] if n < len(IRB_SYMBOLS) else "?" for n, k in enumerate(order)}
 
@@ -343,7 +343,7 @@ def render_preview(path, title, labels, pal, order, counts, board):
     im = Image.new("RGB", (W, H), "white")
     d = ImageDraw.Draw(im)
 
-    # Raster mit Koordinaten (jede 5. Spalte/Zeile)
+    # Grid with coordinates (every 5th column/row)
     for j in range(cols):
         if (j + 1) % 5 == 0 or j == 0:
             d.text((M + j * S + S / 2, M - 6), str(j + 1), fill="#888", font=f_small, anchor="ms")
@@ -360,17 +360,17 @@ def render_preview(path, title, labels, pal, order, counts, board):
             c = tuple(int(v) for v in pal[k])
             d.ellipse([x + 1, y + 1, x + S - 2, y + S - 2], fill=c, outline="#555")
             d.ellipse([x + S / 2 - 3, y + S / 2 - 3, x + S / 2 + 3, y + S / 2 + 3],
-                      fill=tuple(min(255, int(v * 0.6 + 255 * 0.4)) for v in c))  # Loch
+                      fill=tuple(min(255, int(v * 0.6 + 255 * 0.4)) for v in c))  # hole
 
-    # Legende
+    # Legend
     lx, ly = M + cols * S + 30, M - 10
     while len(title) > 4 and d.textlength(title, font=f_title) > legend_w - 40:
         title = title[:-2] + "…"
         title = title[:-2] + "…" if d.textlength(title, font=f_title) > legend_w - 40 else title
     d.text((lx, ly), title, fill="black", font=f_title)
     ly += 38
-    d.text((lx, ly), "Farbe", fill="#555", font=f_bold)
-    d.text((lx + legend_w - 40, ly), "Anzahl", fill="#555", font=f_bold, anchor="ra")
+    d.text((lx, ly), "Color", fill="#555", font=f_bold)
+    d.text((lx + legend_w - 40, ly), "Count", fill="#555", font=f_bold, anchor="ra")
     ly += 26
     for k in order:
         c = tuple(int(v) for v in pal[k])
@@ -381,7 +381,7 @@ def render_preview(path, title, labels, pal, order, counts, board):
         d.text((lx + legend_w - 40, ly + 2), str(counts[k]), fill="black", font=f_bold, anchor="ra")
         ly += 30
     d.line([lx, ly + 2, lx + legend_w - 40, ly + 2], fill="#ccc")
-    d.text((lx, ly + 10), "Summe", fill="black", font=f_bold)
+    d.text((lx, ly + 10), "Total", fill="black", font=f_bold)
     d.text((lx + legend_w - 40, ly + 10), str(sum(counts.values())), fill="black", font=f_bold, anchor="ra")
     ly += 50
     d.text((lx, ly), "Board", fill="#555", font=f_bold)
@@ -393,7 +393,7 @@ def render_preview(path, title, labels, pal, order, counts, board):
 
 
 def open_viewer(paths):
-    """Bilder im Standard-Bildbetrachter des Systems öffnen."""
+    """Open images in the system's default image viewer."""
     import os
     import subprocess
     import sys
@@ -405,87 +405,67 @@ def open_viewer(paths):
                 subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(p)],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
-            print(f"Konnte keinen Bildbetrachter starten, Vorschau liegt hier: {p}")
+            print(f"Could not start an image viewer, preview is here: {p}")
 
 
 EXAMPLES = """
-Beispiele:
-  python3 beads.py vorlage.png                     Screenshot einer Vorlage analysieren
-  python3 beads.py foto.jpg --farben 5             Foto, auf 5 Farben zusammenfassen
-  python3 beads.py *.png --out ergebnisse          mehrere Bilder, Ausgabe in einen Ordner
-  python3 beads.py bild.png --kein-viewer          nur Dateien schreiben, nichts öffnen
+Examples:
+  python3 beads.py template.png                    analyze a screenshot of a template
+  python3 beads.py photo.jpg --colors 5            photo, merged down to 5 colors
+  python3 beads.py *.png --out results             several images, output into a folder
+  python3 beads.py image.png --no-viewer           only write files, open nothing
 
-Ausgabe pro Bild (neben dem Bild oder in --out):
-  <bild>.irb           alles in einer Textdatei (Spezifikation: IRB-FORMAT.md)
-  <bild>_farben.csv    Farbliste mit Anzahl
-  <bild>_raster.csv    Muster als Tabelle (Farbnummer pro Feld)
-  <bild>_vorschau.png  Vorschau mit Legende und Board-Größe (wird am Ende geöffnet)
+Output per image (next to the image or in --out):
+  <image>.irb            everything in one text file (specification: IRB-FORMAT.md)
+  <image>_colors.csv     color list with counts
+  <image>_grid.csv       pattern as a table (color number per cell)
+  <image>_preview.png    preview with legend and board size (opened at the end)
 
-Tipps:
-  - Zu viele ähnliche Farben?   --farben N
-  - Raster sitzt daneben?        --pitch <Abstand zweier Perlen in Pixeln>
+Tips:
+  - Too many similar colors?   --colors N
+  - Grid is misaligned?        --pitch <distance between two beads in pixels>
 """
 
 
-class GermanHelpFormatter(argparse.RawDescriptionHelpFormatter):
-    def add_usage(self, usage, actions, groups, prefix=None):
-        super().add_usage(usage, actions, groups, prefix or "Aufruf: ")
-
-
 class HelpfulParser(argparse.ArgumentParser):
-    """Bei falschem Aufruf die komplette Hilfe statt nur einer Fehlerzeile zeigen."""
-
-    MESSAGES = (
-        ("the following arguments are required", "Bitte mindestens ein Bild angeben."),
-        ("unrecognized arguments:", "Unbekannte Option(en):"),
-        ("invalid int value:", "keine ganze Zahl:"),
-        ("invalid float value:", "keine Zahl:"),
-        ("expected one argument", "hier fehlt ein Wert"),
-        ("argument ", "Option "),
-    )
+    """On a bad invocation show the full help instead of just an error line."""
 
     def error(self, message):
         import sys
-        for en, de in self.MESSAGES:
-            if en in message:
-                message = de if en.startswith("the following") else message.replace(en, de)
         self.print_help(sys.stderr)
-        self.exit(2, f"\nFehler: {message}\n")
+        self.exit(2, f"\nError: {message}\n")
 
 
 def main():
-    ap = HelpfulParser(prog="beads.py", description=__doc__.split("Benutzung:")[0],
-                       epilog=EXAMPLES, formatter_class=GermanHelpFormatter, add_help=False)
-    ap._positionals.title = "Argumente"
-    ap._optionals.title = "Optionen"
-    ap.add_argument("-h", "--help", action="help", help="diese Hilfe anzeigen")
-    ap.add_argument("images", nargs="+", metavar="BILD", help="ein oder mehrere Bilder (PNG, JPG, ...)")
-    ap.add_argument("--farben", type=int, metavar="N",
-                    help="höchstens N Farben (fasst ähnliche zusammen, gut für Fotos)")
+    ap = HelpfulParser(prog="beads.py", description=__doc__.split("Usage:")[0],
+                       epilog=EXAMPLES, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("images", nargs="+", metavar="IMAGE", help="one or more images (PNG, JPG, ...)")
+    ap.add_argument("--colors", type=int, metavar="N",
+                    help="at most N colors (merges similar ones, good for photos)")
     ap.add_argument("--pitch", type=float, metavar="PX",
-                    help="Rasterabstand in Pixeln, falls die automatische Erkennung danebenliegt")
-    ap.add_argument("--board", type=int, default=29, metavar="STIFTE",
-                    help="Stifte pro Seite einer Stiftplatte (Standard: 29)")
-    ap.add_argument("--out", type=Path, metavar="ORDNER", help="Ausgabeordner (Standard: neben dem Bild)")
-    ap.add_argument("--kein-viewer", action="store_true", help="Vorschau nicht automatisch öffnen")
+                    help="grid spacing in pixels, if the automatic detection is off")
+    ap.add_argument("--board", type=int, default=29, metavar="PEGS",
+                    help="pegs per side of a pegboard (default: 29)")
+    ap.add_argument("--out", type=Path, metavar="FOLDER", help="output folder (default: next to the image)")
+    ap.add_argument("--no-viewer", action="store_true", help="do not open the preview automatically")
     a = ap.parse_args()
 
-    if a.farben is not None and a.farben < 1:
-        ap.error("--farben muss mindestens 1 sein")
+    if a.colors is not None and a.colors < 1:
+        ap.error("--colors must be at least 1")
     if a.pitch is not None and a.pitch < 4:
-        ap.error("--pitch muss mindestens 4 Pixel sein")
+        ap.error("--pitch must be at least 4 pixels")
     if a.board < 1:
-        ap.error("--board muss mindestens 1 sein")
+        ap.error("--board must be at least 1")
     missing = [i for i in a.images if not Path(i).is_file()]
     if missing:
-        ap.error("Datei nicht gefunden: " + ", ".join(missing))
+        ap.error("File not found: " + ", ".join(missing))
 
     previews, failed = [], 0
     for img in a.images:
         try:
-            labels, pal, (px, py, angle) = analyze(img, a.pitch, a.farben)
-        except Exception as e:  # kaputtes Bild, kein Raster erkennbar, ...
-            print(f"{img}: konnte nicht analysiert werden ({type(e).__name__}: {e})")
+            labels, pal, (px, py, angle) = analyze(img, a.pitch, a.colors)
+        except Exception as e:  # broken image, no grid detected, ...
+            print(f"{img}: could not be analyzed ({type(e).__name__}: {e})")
             failed += 1
             continue
         out_dir = a.out or Path(img).parent
@@ -503,18 +483,18 @@ def main():
             "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "generator": "beads.py",
         })
-        f4 = out_dir / f"{Path(img).stem}_vorschau.png"
+        f4 = out_dir / f"{Path(img).stem}_preview.png"
         render_preview(f4, Path(img).stem, labels, pal, order, counts, a.board)
         previews.append(f4)
-        print(f"{img}: Raster {labels.shape[1]}x{labels.shape[0]} (Abstand {px:.1f}px), "
-              f"Drehung {angle:.1f}°, {sum(counts.values())} Perlen, {len(order)} Farben")
+        print(f"{img}: grid {labels.shape[1]}x{labels.shape[0]} (spacing {px:.1f}px), "
+              f"rotation {angle:.1f}°, {sum(counts.values())} beads, {len(order)} colors")
         for k in order:
             print(f"  {hexes[k]}  {color_name(pal[k]):12s} {counts[k]:5d}")
         for line in board_info(labels.shape[1], labels.shape[0], a.board):
             print(f"  {line}")
         print(f"  -> {f3}\n  -> {f1}\n  -> {f2}\n  -> {f4}")
 
-    if previews and not a.kein_viewer:
+    if previews and not a.no_viewer:
         open_viewer(previews)
     if failed:
         raise SystemExit(1)

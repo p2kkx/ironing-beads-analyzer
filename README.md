@@ -1,99 +1,99 @@
-# Bügelperlen-Analyzer
+# Ironing Bead Analyzer
 
-Liest ein Bild einer Bügelperlen-Vorlage oder ein Foto fertiger Bügelperlen und ermittelt
-daraus das Muster: welche Farbe an welcher Stelle sitzt, wie viele Perlen pro Farbe nötig sind
-und wie groß das Board sein muss.
+Reads an image of an ironing-bead (fuse bead, Perler, Hama) template or a photo of finished beads
+and works out the pattern: which color sits where, how many beads of each color you need,
+and how large the board has to be.
 
-![Beispiel-Vorschau](docs/beispiel-vorschau.png)
+![Example preview](docs/example-preview.png)
 
 ## Installation
 
-Du brauchst Python 3.9 oder neuer sowie Pillow und NumPy:
+You need Python 3.9 or newer, plus Pillow and NumPy:
 
 ```
 pip install pillow numpy
 ```
 
-## Benutzung
+## Usage
 
 ```
-python3 beads.py BILD [BILD ...] [Optionen]
+python3 beads.py IMAGE [IMAGE ...] [options]
 ```
 
-| Option            | Bedeutung |
-|-------------------|-----------|
-| `--farben N`      | höchstens N Farben, ähnliche werden zusammengefasst. Für **Fotos** fast immer sinnvoll |
-| `--pitch PX`      | Abstand zweier Perlen in Pixeln, wenn die automatische Rastererkennung danebenliegt |
-| `--board STIFTE`  | Stifte pro Seite einer Stiftplatte für die Board-Berechnung (Standard: 29) |
-| `--out ORDNER`    | Ausgabeordner (Standard: neben dem Bild) |
-| `--kein-viewer`   | Vorschau am Ende nicht automatisch öffnen |
-| `-h`, `--help`    | Hilfe anzeigen. Bei einem falschen Aufruf erscheint sie automatisch mit einer Fehlermeldung |
+| Option            | Meaning |
+|-------------------|---------|
+| `--colors N`      | at most N colors, similar ones are merged. Almost always useful for **photos** |
+| `--pitch PX`      | distance between two beads in pixels, if the automatic grid detection is off |
+| `--board PEGS`    | pegs per side of a pegboard for the board calculation (default: 29) |
+| `--out FOLDER`    | output folder (default: next to the image) |
+| `--no-viewer`     | do not open the preview automatically at the end |
+| `-h`, `--help`    | show help. On an invalid invocation it is shown automatically together with an error message |
 
-Beispiele:
-
-```
-python3 beads.py vorlage.png                  # Screenshot einer Vorlage
-python3 beads.py foto.jpg --farben 5          # Foto, auf 5 Farben reduziert
-python3 beads.py *.png --out ergebnisse       # mehrere Bilder auf einmal
-```
-
-## Ausgabe
-
-Für jedes Bild entstehen vier Dateien:
-
-| Datei                  | Inhalt |
-|------------------------|--------|
-| `<bild>.irb`           | **alles in einer Textdatei**: Metadaten, Palette, Raster. Das Format ist in [IRB-FORMAT.md](IRB-FORMAT.md) beschrieben |
-| `<bild>_farben.csv`    | Farbliste: Nr, Name, Hex, R, G, B, Anzahl (Trennzeichen `;`, öffnet sich direkt in Excel/LibreOffice) |
-| `<bild>_raster.csv`    | das Muster als Tabelle, ein Feld pro Perle mit der Farbnummer, leere Felder bleiben leer |
-| `<bild>_vorschau.png`  | Vorschau: Muster mit Koordinaten, Legende mit Farben und Anzahl, Board-Größe |
-
-Am Ende des Laufs öffnet das Skript die Vorschauen im Standard-Bildbetrachter
-(`xdg-open` unter Linux, `open` unter macOS, Windows-Standard). Gleichzeitig steht eine
-Zusammenfassung im Terminal:
+Examples:
 
 ```
-vorlage.png: Raster 17x26 (Abstand 21.6px), Drehung 0.0°, 325 Perlen, 4 Farben
-  #292A2D  Anthrazit      129
-  #D90400  Rot            113
-  #ECECEC  Weiß            51
-  #1176C8  Blau            32
-  Motiv: 17 x 26 Stifte
-  ca. 8,5 x 13,0 cm (Midi, 5 mm)
-  ca. 4,2 x 6,5 cm (Mini, 2,5 mm)
-  passt auf 1 Board 29x29
+python3 beads.py template.png                 # screenshot of a template
+python3 beads.py photo.jpg --colors 5         # photo, reduced to 5 colors
+python3 beads.py *.png --out results          # several images at once
 ```
 
-## Welche Bilder funktionieren?
+## Output
 
-| Art | Status |
-|-----|--------|
-| Vorlagen mit runden Perlen auf Stiftplatte (leere Stifte als Kringel) | ✅ |
-| Vorlagen als Kästchenraster | ✅ |
-| Vorlagen mit Perlen „mit Loch“ und Hilfslinien | ✅ |
-| Fotos von gebügelten Perlen, auch leicht gedreht (bis ±10°) | ✅ mit `--farben N`. Durchscheinende Randperlen werden manchmal als eigene Mischfarbe erkannt |
-| stark schräg fotografiert (perspektivisch verzerrt) | ❌ wird nicht entzerrt |
+Four files are created for each image:
 
-## So funktioniert es
+| File                   | Content |
+|------------------------|---------|
+| `<image>.irb`          | **everything in one text file**: metadata, palette, grid. The format is described in [IRB-FORMAT.md](IRB-FORMAT.md) |
+| `<image>_colors.csv`   | color list: No, Color, Hex, R, G, B, Count (separator `;`, opens directly in Excel/LibreOffice) |
+| `<image>_grid.csv`     | the pattern as a table, one cell per bead holding the color number, empty cells stay empty |
+| `<image>_preview.png`  | preview: pattern with coordinates, legend with colors and counts, board size |
 
-1. **Ränder abschneiden:** Dunkle Fenster- oder Bildschirmränder werden von außen entfernt.
-2. **Drehung:** Das Skript prüft Winkel von −10° bis +10° und nimmt den, bei dem Zeilen und Spalten am deutlichsten periodisch sind. Damit wird das Bild entdreht.
-3. **Raster:** Die Autokorrelation der Kanten liefert den Perlenabstand auf Subpixel genau. Die Lage der Feldmitten ergibt sich aus dem Symmetriezentrum des Kantenprofils. Bei Fotos wird zusätzlich zwischen Perlenmitte und Zwischenraum unterschieden: Gewählt wird die Lage, bei der die Farbe innerhalb jeder Perle am gleichmäßigsten ist.
-4. **Farbe pro Feld:** Gemessen wird der Median auf einem Ring um die Feldmitte, so stören Perlenlöcher und Stift-Markierungen nicht. Reinweiße Felder zählen nur als Perle, wenn ein Kreis-Umriss zu sehen ist. Sonst sind es leere Stifte.
-5. **Hintergrund:** Felder in der Farbe des Bildrands, die zusammenhängend vom Rand aus erreichbar sind, gelten als Hintergrund (Papier, Tisch). Gleichfarbige Perlen mitten im Motiv bleiben erhalten.
-6. **Farben zusammenfassen:** Fast gleiche Farben werden vereint. Mit `--farben N` werden so lange die zwei ähnlichsten Farben zusammengelegt, bis höchstens N übrig sind.
+At the end of a run the script opens the previews in the default image viewer
+(`xdg-open` on Linux, `open` on macOS, the Windows default). A summary is also printed
+to the terminal:
 
-## Hinweise
+```
+template.png: grid 17x26 (spacing 21.6px), rotation 0.0°, 325 beads, 4 colors
+  #292A2D  Anthracite     129
+  #D90400  Red            113
+  #ECECEC  White           51
+  #1176C8  Blue            32
+  Motif: 17 x 26 pegs
+  approx. 8.5 x 13.0 cm (Midi, 5 mm)
+  approx. 4.2 x 6.5 cm (Mini, 2.5 mm)
+  fits on 1 board 29x29
+```
 
-- Die **Farbnamen** sind grobe Annäherungen und **keine** Hersteller-Farbcodes (Hama, Perler, Artkal …). Maßgeblich ist der Hex-Wert.
-- Die Board-Berechnung geht von quadratischen Stiftplatten aus (Standard 29×29, änderbar mit `--board`).
+## Which images work?
 
-## Eigene Programme
+| Kind | Status |
+|------|--------|
+| Templates with round beads on a pegboard (empty pegs shown as rings) | ✅ |
+| Templates as a square-cell grid | ✅ |
+| Templates with beads "with a hole" and guide lines | ✅ |
+| Photos of ironed beads, also slightly rotated (up to ±10°) | ✅ with `--colors N`. Translucent edge beads are sometimes detected as their own blended color |
+| Photographed at a steep angle (perspective distortion) | ❌ not corrected |
 
-Das `.irb`-Format ist für andere Programme und Agenten gedacht. Die Spezifikation steht in
-[IRB-FORMAT.md](IRB-FORMAT.md). Zum Einlesen in Python:
+## How it works
+
+1. **Crop borders:** Dark window or screen borders are removed from the outside.
+2. **Rotation:** The script tries angles from −10° to +10° and picks the one where rows and columns are most clearly periodic. The image is then straightened.
+3. **Grid:** The autocorrelation of the edges gives the bead spacing to sub-pixel accuracy. The position of the cell centers comes from the symmetry center of the edge profile. For photos it additionally distinguishes bead center from gap: it picks the position where the color inside each bead is most uniform.
+4. **Color per cell:** The median on a ring around the cell center is measured, so bead holes and peg markings do not interfere. Pure-white cells only count as a bead if a circular outline is visible. Otherwise they are empty pegs.
+5. **Background:** Cells in the color of the image border that are connected to the border count as background (paper, table). Same-colored beads in the middle of the motif are kept.
+6. **Merge colors:** Nearly identical colors are united. With `--colors N` the two most similar colors are merged repeatedly until at most N remain.
+
+## Notes
+
+- The **color names** are rough approximations and **not** manufacturer color codes (Hama, Perler, Artkal …). The hex value is what counts.
+- The board calculation assumes square pegboards (default 29×29, adjustable with `--board`).
+
+## Your own programs
+
+The `.irb` format is meant for other programs and agents. The specification is in
+[IRB-FORMAT.md](IRB-FORMAT.md). To read a file in Python:
 
 ```python
 from beads import read_irb
-meta, palette, grid = read_irb("vorlage.irb")
+meta, palette, grid = read_irb("template.irb")
 ```

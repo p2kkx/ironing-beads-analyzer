@@ -1,6 +1,6 @@
 __pycache__/
 *.pyc
-*_farben.csv
-*_raster.csv
+*_colors.csv
+*_grid.csv
 examples/*.irb
-examples/*_vorschau.png
+examples/*_preview.png
