@@ -481,6 +481,31 @@ def process(img, out_dir, pitch=None, max_colors=None, board=None):
     return summary, {"irb": f3, "colors": f1, "grid": f2, "preview": f4}
 
 
+def export_irb(irb_path, out_dir, board=None):
+    """Re-create all output files from a (possibly hand-edited) .irb file.
+
+    Colors that no bead uses are dropped and the symbols are reassigned by frequency.
+    Returns a dict mapping "irb", "colors", "grid", "preview" to paths."""
+    out_dir = Path(out_dir)
+    meta, palette, grid = read_irb(irb_path)
+    idx = {sym: i for i, sym in enumerate(palette)}
+    labels = np.array([[idx.get(c, -1) for c in row] for row in grid])
+    pal = [np.array([int(hx[i:i + 2], 16) for i in (1, 3, 5)], float) for hx, _, _ in palette.values()]
+    f1, f2, order, counts, _ = write_csvs(irb_path, labels, pal, out_dir)
+    meta.update({
+        "width": labels.shape[1], "height": labels.shape[0],
+        "beads": sum(counts.values()), "colors": len(order),
+        "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generator": "beads.py (edited)",
+    })
+    stem = Path(irb_path).stem
+    f3 = out_dir / f"{stem}.irb"
+    write_irb(f3, labels, pal, order, counts, meta)
+    f4 = out_dir / f"{stem}_preview.png"
+    render_preview(f4, meta.get("title", stem), labels, pal, order, counts, board)
+    return {"irb": f3, "colors": f1, "grid": f2, "preview": f4}
+
+
 def main():
     ap = HelpfulParser(prog="beads.py", description=__doc__.split("Usage:")[0],
                        epilog=EXAMPLES, formatter_class=argparse.RawDescriptionHelpFormatter)

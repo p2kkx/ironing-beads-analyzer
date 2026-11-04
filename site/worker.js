@@ -22,7 +22,37 @@ async function init() {
   return py;
 }
 
+function collect(py, listing) {
+  const files = {};
+  for (const line of listing.split("\n")) {
+    const [k, path] = line.split("=");
+    files[k] = { name: path.split("/").pop(), bytes: py.FS.readFile(path) };
+  }
+  return files;
+}
+
+// Re-create PNG / CSV / .irb from an edited .irb text.
+async function doExport({ reqId, name, irb, board }) {
+  try {
+    ready = ready || init();
+    const py = await ready;
+    py.FS.mkdirTree(`/work/${reqId}/in`);
+    py.FS.mkdirTree(`/work/${reqId}/out`);
+    py.FS.writeFile(`/work/${reqId}/in/${name}`, irb);
+    py.globals.set("args", py.toPy({ path: `/work/${reqId}/in/${name}`, out: `/work/${reqId}/out`, board }));
+    const listing = py.runPython(`
+a = args.to_py() if hasattr(args, "to_py") else args
+files = beads.export_irb(a["path"], a["out"], a["board"])
+"\\n".join(f"{k}={v}" for k, v in files.items())
+`);
+    postMessage({ type: "exported", reqId, files: collect(py, listing) });
+  } catch (err) {
+    postMessage({ type: "export-error", reqId, message: String(err.message || err).split("\n").filter(Boolean).pop() });
+  }
+}
+
 onmessage = async (e) => {
+  if (e.data.type === "export") return doExport(e.data);
   const { id, name, bytes, pitch, colors, board } = e.data;
   try {
     ready = ready || init();
@@ -38,12 +68,8 @@ summary, files = beads.process(a["path"], a["out"], a["pitch"], a["colors"], a["
 "\\n".join(summary) + "\\n\\u0000" + "\\n".join(f"{k}={v}" for k, v in files.items())
 `);
     const [text, fileList] = summary.split("\n\u0000");
-    const files = {};
-    for (const line of fileList.split("\n")) {
-      const [k, path] = line.split("=");
-      files[k] = { name: path.split("/").pop(), bytes: py.FS.readFile(path) };
-    }
-    postMessage({ type: "result", id, name, summary: text, files });
+    const files = collect(py, fileList);
+    postMessage({ type: "result", id, name, summary: text, files, board });
   } catch (err) {
     postMessage({ type: "error", id, name, message: String(err.message || err).split("\n").filter(Boolean).pop() });
   }

@@ -31,6 +31,26 @@
   pre { margin:0; overflow-x:auto; font-size:.8rem; color:var(--muted); }
   .err { color:#c53030; }
   .dl .orig { margin-left:auto; }
+  .editor { display:flex; flex-wrap:wrap; gap:16px; align-items:flex-start; }
+  .board { overflow:auto; max-width:100%; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  .board canvas { display:block; cursor:crosshair; touch-action:none; }
+  .panel { flex:1 1 220px; min-width:220px; display:flex; flex-direction:column; gap:10px; }
+  .row { display:flex; flex-wrap:wrap; gap:6px; }
+  .row button { padding:5px 10px; font-size:.82rem; }
+  button.tool { background:transparent; color:var(--fg); border:1px solid var(--line); }
+  button.tool.on { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
+  .pal { display:flex; flex-direction:column; gap:3px; max-height:320px; overflow:auto; }
+  .sw { display:flex; align-items:center; gap:8px; width:100%; padding:4px 8px; background:transparent; color:var(--fg); border:1px solid transparent; border-radius:6px; text-align:left; font-size:.85rem; }
+  .sw.sel { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 15%, transparent); }
+  .sw .chip { width:18px; height:18px; border-radius:50%; border:1px solid #555; flex:none; }
+  .sw .sym { width:1.2em; font-weight:600; }
+  .sw .hex { color:var(--muted); font-size:.75rem; }
+  .sw .cnt { margin-left:auto; font-variant-numeric:tabular-nums; font-weight:600; }
+  .stats { font-size:.85rem; color:var(--muted); }
+  .hint { font-size:.75rem; color:var(--muted); }
+  .hidden-input { position:absolute; opacity:0; width:0; height:0; pointer-events:none; }
+  details { margin-top:8px; }
+  details summary { cursor:pointer; color:var(--muted); font-size:.85rem; }
   #modal { position:fixed; inset:0; z-index:10; background:rgba(0,0,0,.88); display:none; overflow:hidden; touch-action:none; }
   #modal.open { display:block; }
   #stage { position:absolute; inset:0; cursor:grab; }
@@ -83,13 +103,21 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const worker = new Worker("worker.js");
+const SYMS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 const queue = [];
 const originals = {};
+const pending = new Map();
+let nextReq = 1, activeEd = null;
 let busy = false, nextId = 1;
 
 worker.onmessage = (e) => {
   const m = e.data;
   if (m.type === "status") { $("status").textContent = m.text; return; }
+  if (m.type === "exported" || m.type === "export-error") {
+    const pr = pending.get(m.reqId); pending.delete(m.reqId);
+    if (pr) m.type === "exported" ? pr.res(m.files) : pr.rej(new Error(m.message));
+    return;
+  }
   const card = $("r" + m.id);
   if (m.type === "error") {
     card.innerHTML = `<h2></h2><p class="err"></p>`;
@@ -104,31 +132,241 @@ worker.onmessage = (e) => {
 };
 worker.onerror = (e) => { $("status").textContent = "Error: " + e.message; busy = false; };
 
-function blobUrl(f, type) { return URL.createObjectURL(new Blob([f.bytes], { type })); }
+const TYPES = { irb: "text/plain", colors: "text/csv", grid: "text/csv", preview: "image/png" };
+const LABELS = { preview: "Download PNG", irb: "Download .irb", colors: "Colors CSV", grid: "Grid CSV" };
+
+function parseIrb(text) {
+  const meta = [], pal = [], grid = [];
+  let sec = null;
+  for (const l of text.split(/\r?\n/).slice(1)) {
+    const t = l.trim();
+    if (/^\[.*\]$/.test(t)) { sec = t.slice(1, -1).trim().toLowerCase(); continue; }
+    if (!t) continue;
+    if (sec === "grid") grid.push(t);
+    else if (t.startsWith("#")) continue;
+    else if (sec === "meta") meta.push(t);
+    else if (sec === "palette") { const p = t.split(/\s+/); pal.push({ sym: p[0], hex: p[1].toLowerCase() }); }
+  }
+  const idx = Object.fromEntries(pal.map((p, i) => [p.sym, i]));
+  return { meta, pal: pal.map((p) => p.hex), grid: grid.map((r) => [...r].map((c) => idx[c] ?? -1)) };
+}
+function serializeIrb(st) {
+  const out = ["IRB 1", "", "[meta]", ...st.meta, "", "[palette]"];
+  st.pal.forEach((hex, i) => out.push(`${SYMS[i]}  ${hex.toUpperCase()}  0  Color`));
+  out.push("", "[grid]", ...st.grid.map((r) => r.map((k) => (k < 0 ? "." : SYMS[k])).join("")));
+  return out.join("\n") + "\n";
+}
+const lighten = (hex) => {
+  const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return "rgb(" + v.map((c) => Math.min(255, Math.round(c * 0.6 + 255 * 0.4))).join(",") + ")";
+};
 
 function render(card, m) {
   const orig = originals[m.id];
-  const f = m.files;
-  const types = { irb: "text/plain", colors: "text/csv", grid: "text/csv", preview: "image/png" };
-  const labels = { preview: "Download PNG", irb: "Download .irb", colors: "Colors CSV", grid: "Grid CSV" };
-  card.innerHTML = `<h2></h2><img alt="Pattern preview"><div class="dl"></div><pre></pre>`;
+  const irbName = m.files.irb.name;
+  const st = { ...parseIrb(new TextDecoder().decode(m.files.irb.bytes)), board: m.board };
+  const initial = JSON.stringify({ pal: st.pal, grid: st.grid });
+  const rows = st.grid.length, cols = st.grid[0].length;
+  let files = m.files, dirty = false, tool = "paint", cur = 0, painting = false, last = null;
+  const undo = [], redo = [];
+
+  card.innerHTML = `
+    <h2></h2>
+    <div class="editor">
+      <div class="board"><canvas></canvas></div>
+      <div class="panel">
+        <div class="row">
+          <button class="tool" data-tool="paint" title="Paint (P)">Paint</button>
+          <button class="tool" data-tool="erase" title="Remove bead (E)">Erase</button>
+          <button class="tool" data-tool="pick" title="Pick color from a bead (I)">Pick</button>
+        </div>
+        <div class="row">
+          <button class="tool" data-act="undo" title="Undo (Ctrl+Z)">Undo</button>
+          <button class="tool" data-act="redo" title="Redo (Ctrl+Y)">Redo</button>
+          <button class="tool" data-act="reset" title="Back to the analysis result">Reset</button>
+        </div>
+        <div class="pal"></div>
+        <div class="row">
+          <button class="tool" data-act="recolor" title="Change the selected color everywhere">Change color…</button>
+          <button class="tool" data-act="add" title="Add a new color">+ Add color</button>
+        </div>
+        <div class="stats"></div>
+        <div class="hint">Click or drag on the pattern. Changing a color recolors all beads of that color.</div>
+      </div>
+    </div>
+    <div class="dl"></div>
+    <details><summary>Analysis details</summary><pre></pre></details>
+    <input type="color" class="hidden-input">`;
   card.querySelector("h2").textContent = m.name;
-  card.querySelector("img").src = blobUrl(f.preview, "image/png");
   card.querySelector("pre").textContent = m.summary.replace(/^.*?: grid/, "Grid");
-  for (const k of ["preview", "irb", "colors", "grid"]) {
-    const a = document.createElement("a");
-    a.className = "btn" + (k === "preview" ? "" : " alt");
-    a.href = blobUrl(f[k], types[k]);
-    a.download = f[k].name;
-    a.textContent = labels[k];
-    card.querySelector(".dl").append(a);
+  const canvas = card.querySelector("canvas"), ctx = canvas.getContext("2d");
+  const palEl = card.querySelector(".pal"), statsEl = card.querySelector(".stats"), ci = card.querySelector(".hidden-input");
+
+  const M = 26;
+  const S = Math.max(10, Math.min(26, Math.floor((Math.min(card.clientWidth - 280, 760) - M) / cols)));
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = (M + cols * S + 4) * dpr; canvas.height = (M + rows * S + 4) * dpr;
+  canvas.style.width = M + cols * S + 4 + "px"; canvas.style.height = M + rows * S + 4 + "px";
+
+  function draw() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#888"; ctx.font = "10px system-ui, sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+    for (let j = 0; j < cols; j++) if (j === 0 || (j + 1) % 5 === 0) ctx.fillText(j + 1, M + j * S + S / 2, M - 8);
+    ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    for (let i = 0; i < rows; i++) if (i === 0 || (i + 1) % 5 === 0) ctx.fillText(i + 1, M - 6, M + i * S + S / 2);
+    for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
+      const x = M + j * S, y = M + i * S, k = st.grid[i][j];
+      ctx.beginPath();
+      if (k < 0) { ctx.fillStyle = "#d4d4d4"; ctx.arc(x + S / 2, y + S / 2, 2, 0, 7); ctx.fill(); continue; }
+      ctx.fillStyle = st.pal[k]; ctx.strokeStyle = "#555"; ctx.lineWidth = 1;
+      ctx.arc(x + S / 2, y + S / 2, S / 2 - 1, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.fillStyle = lighten(st.pal[k]); ctx.arc(x + S / 2, y + S / 2, S * 0.14, 0, 7); ctx.fill();
+    }
   }
-  const b = document.createElement("button");
-  b.className = "orig";
-  b.textContent = "View original";
-  b.onclick = () => openModal(orig);
-  card.querySelector(".dl").append(b);
+  function counts() {
+    const c = st.pal.map(() => 0);
+    for (const r of st.grid) for (const k of r) if (k >= 0) c[k]++;
+    return c;
+  }
+  function refresh() {
+    draw();
+    const c = counts();
+    palEl.innerHTML = "";
+    st.pal.forEach((hex, i) => {
+      const b = document.createElement("button");
+      b.className = "sw" + (i === cur && tool !== "erase" ? " sel" : "");
+      b.innerHTML = `<span class="chip"></span><span class="sym"></span><span class="hex"></span><span class="cnt"></span>`;
+      b.querySelector(".chip").style.background = hex;
+      b.querySelector(".sym").textContent = SYMS[i];
+      b.querySelector(".hex").textContent = hex.toUpperCase();
+      b.querySelector(".cnt").textContent = c[i];
+      b.onclick = () => { cur = i; if (tool === "erase" || tool === "pick") tool = "paint"; refresh(); };
+      palEl.append(b);
+    });
+    const beads = c.reduce((a, b) => a + b, 0), used = c.filter(Boolean).length;
+    statsEl.textContent = `${cols} × ${rows} pegs · ${beads} beads · ${used} colors`;
+    card.querySelectorAll("[data-tool]").forEach((b) => b.classList.toggle("on", b.dataset.tool === tool));
+    card.querySelector('[data-act="undo"]').disabled = !undo.length;
+    card.querySelector('[data-act="redo"]').disabled = !redo.length;
+    card.querySelector('[data-act="reset"]').disabled = !dirty;
+  }
+  const snap = () => JSON.stringify({ pal: st.pal, grid: st.grid });
+  const restore = (s) => { const o = JSON.parse(s); st.pal = o.pal; st.grid = o.grid; cur = Math.min(cur, st.pal.length - 1); };
+  function checkpoint() { undo.push(snap()); if (undo.length > 100) undo.shift(); redo.length = 0; dirty = true; }
+
+  function cellAt(e) {
+    const r = canvas.getBoundingClientRect();
+    const j = Math.floor((e.clientX - r.left - M) / S), i = Math.floor((e.clientY - r.top - M) / S);
+    return i >= 0 && j >= 0 && i < rows && j < cols ? [i, j] : null;
+  }
+  function apply(c) {
+    if (!c) return;
+    const [i, j] = c;
+    if (last && last[0] === i && last[1] === j) return;
+    last = c;
+    if (tool === "pick") { if (st.grid[i][j] >= 0) { cur = st.grid[i][j]; tool = "paint"; } refresh(); return; }
+    const v = tool === "erase" ? -1 : cur;
+    if (st.grid[i][j] === v) return;
+    if (!painting.started) { checkpoint(); painting.started = true; }
+    st.grid[i][j] = v; refresh();
+  }
+  canvas.addEventListener("pointerdown", (e) => {
+    try { canvas.setPointerCapture(e.pointerId); } catch {}
+    activeEd = api;
+    painting = { started: false }; last = null; apply(cellAt(e));
+  });
+  canvas.addEventListener("pointermove", (e) => { if (painting) apply(cellAt(e)); });
+  const stop = () => { painting = false; last = null; };
+  canvas.addEventListener("pointerup", stop); canvas.addEventListener("pointercancel", stop);
+  card.addEventListener("pointerenter", () => { activeEd = api; });
+
+  const acts = {
+    undo() { if (undo.length) { redo.push(snap()); restore(undo.pop()); dirty = true; refresh(); } },
+    redo() { if (redo.length) { undo.push(snap()); restore(redo.pop()); dirty = true; refresh(); } },
+    reset() { checkpoint(); restore(initial); dirty = JSON.stringify({ pal: st.pal, grid: st.grid }) !== initial; refresh(); },
+    recolor() { ci.dataset.mode = "recolor"; ci.value = st.pal[cur]; ci.click(); },
+    add() {
+      if (st.pal.length >= SYMS.length) { alert("At most " + SYMS.length + " colors fit in the .irb format."); return; }
+      ci.dataset.mode = "add"; ci.value = "#888888"; ci.click();
+    },
+  };
+  let recolorCheckpointed = false;
+  ci.addEventListener("input", () => {
+    if (ci.dataset.mode !== "recolor") return;
+    if (!recolorCheckpointed) { checkpoint(); recolorCheckpointed = true; }
+    st.pal[cur] = ci.value.toLowerCase(); refresh();
+  });
+  ci.addEventListener("change", () => {
+    if (ci.dataset.mode === "add") {
+      checkpoint(); st.pal.push(ci.value.toLowerCase()); cur = st.pal.length - 1; tool = "paint"; refresh();
+    }
+    recolorCheckpointed = false;
+  });
+  card.querySelectorAll("[data-tool]").forEach((b) => (b.onclick = () => { tool = b.dataset.tool; refresh(); }));
+  card.querySelectorAll("[data-act]").forEach((b) => (b.onclick = () => acts[b.dataset.act]()));
+
+  // Downloads: the original analysis files, or freshly rendered ones after edits.
+  let exported = null;
+  async function ensureFiles() {
+    if (!dirty) return files;
+    const key = snap();
+    if (exported && exported.key === key) return exported.files;
+    const reqId = "e" + nextReq++;
+    const f = await new Promise((res, rej) => {
+      pending.set(reqId, { res, rej });
+      worker.postMessage({ type: "export", reqId, name: irbName, irb: serializeIrb(st), board: st.board });
+    });
+    exported = { key, files: f };
+    return f;
+  }
+  const dl = card.querySelector(".dl");
+  for (const k of ["preview", "irb", "colors", "grid"]) {
+    const b = document.createElement("button");
+    b.className = k === "preview" ? "" : "alt";
+    b.style.cssText = k === "preview" ? "" : "background:transparent;color:var(--accent);border:1px solid var(--accent)";
+    b.textContent = LABELS[k];
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const f = (await ensureFiles())[k];
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([f.bytes], { type: TYPES[k] }));
+        a.download = f.name; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      } catch (err) { alert("Export failed: " + err.message); }
+      b.disabled = false;
+    };
+    dl.append(b);
+  }
+  const ob = document.createElement("button");
+  ob.className = "orig"; ob.textContent = "View original";
+  ob.onclick = () => openModal(orig);
+  dl.append(ob);
+
+  const api = {
+    key(e) {
+      const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && k === "z") { e.shiftKey ? acts.redo() : acts.undo(); }
+      else if ((e.ctrlKey || e.metaKey) && k === "y") acts.redo();
+      else if (e.ctrlKey || e.metaKey || e.altKey) return false;
+      else if (k === "p") { tool = "paint"; refresh(); }
+      else if (k === "e") { tool = "erase"; refresh(); }
+      else if (k === "i") { tool = "pick"; refresh(); }
+      else return false;
+      return true;
+    },
+  };
+  activeEd = api;
+  refresh();
 }
+
+document.addEventListener("keydown", (e) => {
+  if (modal.classList.contains("open") || !activeEd) return;
+  if (e.target.tagName === "INPUT" && e.target.type !== "color") return;
+  if (activeEd.key(e)) e.preventDefault();
+});
 
 // ---- zoomable modal ----
 const modal = $("modal"), stage = $("stage"), zimg = $("zimg");
