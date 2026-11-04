@@ -30,6 +30,16 @@
   .dl { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
   pre { margin:0; overflow-x:auto; font-size:.8rem; color:var(--muted); }
   .err { color:#c53030; }
+  .dl .orig { margin-left:auto; }
+  #modal { position:fixed; inset:0; z-index:10; background:rgba(0,0,0,.88); display:none; overflow:hidden; touch-action:none; }
+  #modal.open { display:block; }
+  #stage { position:absolute; inset:0; cursor:grab; }
+  #stage.drag { cursor:grabbing; }
+  #zimg { position:absolute; left:0; top:0; transform-origin:0 0; max-width:none; user-select:none; -webkit-user-drag:none; image-rendering:auto; }
+  #zimg.pixel { image-rendering:pixelated; }
+  .mbar { position:absolute; top:12px; right:12px; display:flex; gap:8px; z-index:11; }
+  .mbar button { min-width:40px; font-size:1.1rem; background:rgba(40,40,45,.9); color:#fff; border:1px solid #666; }
+  #mtitle { position:absolute; top:18px; left:16px; right:200px; color:#ddd; font-size:.85rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; z-index:11; }
   footer { color:var(--muted); font-size:.85rem; }
   footer a { color:var(--accent); }
 </style>
@@ -53,6 +63,17 @@
   <div id="status"></div>
   <div id="results"></div>
 
+  <div id="modal" role="dialog" aria-modal="true" aria-label="Original image">
+    <div id="mtitle"></div>
+    <div class="mbar">
+      <button id="zout" title="Zoom out" aria-label="Zoom out">−</button>
+      <button id="zfit" title="Fit to window" aria-label="Fit to window">Fit</button>
+      <button id="zin" title="Zoom in" aria-label="Zoom in">+</button>
+      <button id="zclose" title="Close (Esc)" aria-label="Close">✕</button>
+    </div>
+    <div id="stage"><img id="zimg" alt="Original image" draggable="false"></div>
+  </div>
+
   <footer>
     The analysis is the same <code>beads.py</code> as the command-line tool, running in WebAssembly (Pyodide).
     The first run downloads about 15 MB. File format: <a href="https://gitlab.com/longman3/ironing-beads-analyzer/-/blob/main/IRB-FORMAT.md">IRB-FORMAT.md</a>.
@@ -63,6 +84,7 @@
 const $ = (id) => document.getElementById(id);
 const worker = new Worker("worker.js");
 const queue = [];
+const originals = {};
 let busy = false, nextId = 1;
 
 worker.onmessage = (e) => {
@@ -85,6 +107,7 @@ worker.onerror = (e) => { $("status").textContent = "Error: " + e.message; busy 
 function blobUrl(f, type) { return URL.createObjectURL(new Blob([f.bytes], { type })); }
 
 function render(card, m) {
+  const orig = originals[m.id];
   const f = m.files;
   const types = { irb: "text/plain", colors: "text/csv", grid: "text/csv", preview: "image/png" };
   const labels = { preview: "Download PNG", irb: "Download .irb", colors: "Colors CSV", grid: "Grid CSV" };
@@ -100,7 +123,78 @@ function render(card, m) {
     a.textContent = labels[k];
     card.querySelector(".dl").append(a);
   }
+  const b = document.createElement("button");
+  b.className = "orig";
+  b.textContent = "View original";
+  b.onclick = () => openModal(orig);
+  card.querySelector(".dl").append(b);
 }
+
+// ---- zoomable modal ----
+const modal = $("modal"), stage = $("stage"), zimg = $("zimg");
+let z = { s: 1, x: 0, y: 0, fit: 1 }, lastFocus = null;
+
+function apply() { zimg.style.transform = `translate(${z.x}px, ${z.y}px) scale(${z.s})`; zimg.classList.toggle("pixel", z.s > 4); }
+function fit() {
+  const W = stage.clientWidth, H = stage.clientHeight, w = zimg.naturalWidth, h = zimg.naturalHeight;
+  if (!w) return;
+  z.fit = Math.min(W / w, H / h, 1);
+  z.s = z.fit; z.x = (W - w * z.s) / 2; z.y = (H - h * z.s) / 2; apply();
+}
+function zoomAt(f, cx, cy) {
+  const s = Math.min(Math.max(z.s * f, z.fit * 0.5), 40);
+  f = s / z.s;
+  z.x = cx - (cx - z.x) * f; z.y = cy - (cy - z.y) * f; z.s = s; apply();
+}
+function openModal(file) {
+  lastFocus = document.activeElement;
+  $("mtitle").textContent = file.name;
+  zimg.onload = fit;
+  zimg.src = file.url;
+  modal.classList.add("open");
+  document.body.style.overflow = "hidden";
+  if (zimg.complete) fit();
+  $("zclose").focus();
+}
+function closeModal() {
+  modal.classList.remove("open");
+  document.body.style.overflow = "";
+  zimg.removeAttribute("src");
+  if (lastFocus) lastFocus.focus();
+}
+const center = () => [stage.clientWidth / 2, stage.clientHeight / 2];
+$("zclose").onclick = closeModal;
+$("zfit").onclick = fit;
+$("zin").onclick = () => zoomAt(1.5, ...center());
+$("zout").onclick = () => zoomAt(1 / 1.5, ...center());
+document.addEventListener("keydown", (e) => {
+  if (!modal.classList.contains("open")) return;
+  if (e.key === "Escape") closeModal();
+  else if (e.key === "+" || e.key === "=") zoomAt(1.5, ...center());
+  else if (e.key === "-") zoomAt(1 / 1.5, ...center());
+  else if (e.key === "0") fit();
+});
+stage.addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY); }, { passive: false });
+stage.addEventListener("dblclick", (e) => { if (z.s > z.fit * 1.01) fit(); else zoomAt(3, e.clientX, e.clientY); });
+// drag to pan, pinch to zoom (pointer events)
+const ptrs = new Map();
+let pinch0 = 0;
+stage.addEventListener("pointerdown", (e) => { stage.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); stage.classList.add("drag"); pinch0 = 0; });
+stage.addEventListener("pointermove", (e) => {
+  if (!ptrs.has(e.pointerId)) return;
+  const [px, py] = ptrs.get(e.pointerId);
+  ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+  if (ptrs.size === 1) { z.x += e.clientX - px; z.y += e.clientY - py; apply(); }
+  else if (ptrs.size === 2) {
+    const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (pinch0) zoomAt(d / pinch0, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    pinch0 = d;
+  }
+});
+const up = (e) => { ptrs.delete(e.pointerId); pinch0 = 0; if (!ptrs.size) stage.classList.remove("drag"); };
+stage.addEventListener("pointerup", up);
+stage.addEventListener("pointercancel", up);
+window.addEventListener("resize", () => { if (modal.classList.contains("open")) fit(); });
 
 async function pump() {
   if (busy || !queue.length) return;
@@ -121,6 +215,7 @@ function add(files) {
     card.innerHTML = `<h2></h2><p style="color:var(--muted)">Waiting…</p>`;
     card.querySelector("h2").textContent = file.name;
     $("results").prepend(card);
+    originals[id] = { name: file.name, url: URL.createObjectURL(file) };
     queue.push({ id, file });
   }
   pump();

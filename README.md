@@ -43,6 +43,7 @@ A browser version lives in `site/` and is published with GitLab Pages
 (<https://longman3.gitlab.io/ironing-beads-analyzer/>, see `.gitlab-ci.yml`).
 It runs the same `beads.py` in WebAssembly (Pyodide), so images never leave your computer.
 Drop an image, see the preview and download the PNG, `.irb` and CSV files.
+"View original" opens your input image in a zoomable window (mouse wheel, drag, double-click, `+`/`-`/`0` keys, `Esc` to close).
 To try it locally: copy `beads.py` into `site/` and run `python3 -m http.server` there.
 
 ## Output
