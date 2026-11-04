@@ -4,3 +4,4 @@ __pycache__/
 *_grid.csv
 examples/*.irb
 examples/*_preview.png
+output/
