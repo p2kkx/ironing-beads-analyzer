@@ -21,7 +21,7 @@
   .opts { display:flex; flex-wrap:wrap; gap:16px; margin-top:14px; }
   label { display:flex; flex-direction:column; font-size:.85rem; color:var(--muted); gap:4px; }
   input[type=number] { width:130px; padding:6px 8px; font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
-  button, a.btn { display:inline-block; padding:7px 14px; font:inherit; font-size:.9rem; color:var(--accent-fg); background:var(--accent); border:0; border-radius:6px; cursor:pointer; text-decoration:none; }
+  button, a.btn { display:inline-flex; align-items:center; gap:6px; padding:7px 14px; font:inherit; font-size:.9rem; color:var(--accent-fg); background:var(--accent); border:0; border-radius:6px; cursor:pointer; text-decoration:none; }
   button:disabled { opacity:.5; cursor:default; }
   a.btn.alt { background:transparent; color:var(--accent); border:1px solid var(--accent); }
   #status { color:var(--muted); font-size:.9rem; min-height:1.4em; margin:8px 0; }
@@ -46,7 +46,16 @@
   .sw .sym { width:1.2em; font-weight:600; }
   .sw .hex { color:var(--muted); font-size:.75rem; }
   .sw .cnt { margin-left:auto; font-variant-numeric:tabular-nums; font-weight:600; }
+  .ic { width:16px; height:16px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .toolbar { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px 16px; margin-bottom:12px; }
+  .tgroup { display:flex; flex-direction:column; gap:6px; }
+  .tgroup.right { align-items:flex-end; }
+  .trow { display:flex; flex-wrap:wrap; gap:6px; }
+  .toolbar button { padding:6px 10px; font-size:.82rem; }
   .stats { font-size:.85rem; color:var(--muted); }
+  .edge { display:inline-flex; align-items:center; gap:4px; font-size:.82rem; margin-right:6px; }
+  .edge button { min-width:28px; padding:3px 6px; justify-content:center; }
+  .sizes { display:flex; flex-direction:column; gap:4px; }
   .hint { font-size:.75rem; color:var(--muted); }
   .hidden-input { position:absolute; opacity:0; width:0; height:0; pointer-events:none; }
   details { margin-top:8px; }
@@ -86,10 +95,10 @@
   <div id="modal" role="dialog" aria-modal="true" aria-label="Original image">
     <div id="mtitle"></div>
     <div class="mbar">
-      <button id="zout" title="Zoom out" aria-label="Zoom out">−</button>
-      <button id="zfit" title="Fit to window" aria-label="Fit to window">Fit</button>
-      <button id="zin" title="Zoom in" aria-label="Zoom in">+</button>
-      <button id="zclose" title="Close (Esc)" aria-label="Close">✕</button>
+      <button id="zout" title="Zoom out" aria-label="Zoom out"></button>
+      <button id="zfit" title="Fit to window" aria-label="Fit to window"></button>
+      <button id="zin" title="Zoom in" aria-label="Zoom in"></button>
+      <button id="zclose" title="Close (Esc)" aria-label="Close"></button>
     </div>
     <div id="stage"><img id="zimg" alt="Original image" draggable="false"></div>
   </div>
@@ -132,8 +141,31 @@ worker.onmessage = (e) => {
 };
 worker.onerror = (e) => { $("status").textContent = "Error: " + e.message; busy = false; };
 
+const ICONS = {
+  paint: '<path d="M17 3a2.83 2.83 0 114 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>',
+  erase: '<path d="M7 21h10"/><path d="M5.5 13.5l7-7a2 2 0 012.8 0l3 3a2 2 0 010 2.8l-7 7a2 2 0 01-2.8 0l-3-3a2 2 0 010-2.8z"/>',
+  pick: '<path d="M2 22l1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="M15 6l3.4-3.4a2.1 2.1 0 013 3L18 9l.4.4a2.1 2.1 0 11-3 3l-3.8-3.8a2.1 2.1 0 113-3l.4.4z"/>',
+  recolor: '<circle cx="13.5" cy="6.5" r=".6"/><circle cx="17.5" cy="10.5" r=".6"/><circle cx="8.5" cy="7.5" r=".6"/><circle cx="6.5" cy="12.5" r=".6"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.5-.7 1.5-1.5 0-.4-.1-.7-.4-1-.3-.3-.4-.6-.4-1 0-.8.7-1.5 1.5-1.5H16c3.3 0 6-2.7 6-6 0-4.9-4.5-9-10-9z"/>',
+  add: '<circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/>',
+  undo: '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 00-15-6.7L3 13"/>',
+  redo: '<path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0115-6.7L21 13"/>',
+  reset: '<path d="M1 4v6h6"/><path d="M3.5 15a9 9 0 102.1-9.4L1 10"/>',
+  melt: '<path d="M8.5 14.5A2.5 2.5 0 0011 12c0-1.4-.5-2-1-3-1.1-2.2-.2-4.1 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 11-14 0c0-1.2.4-2.4 1-3 0 1.5 1 2.5 1.5 2.5z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
+  file: '<path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/>',
+  table: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>',
+  eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>',
+  zoomin: '<circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35M11 8v6M8 11h6"/>',
+  zoomout: '<circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35M8 11h6"/>',
+  fit: '<path d="M8 3H5a2 2 0 00-2 2v3M21 8V5a2 2 0 00-2-2h-3M16 21h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3"/>',
+  close: '<path d="M18 6L6 18M6 6l12 12"/>',
+};
+const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 const TYPES = { irb: "text/plain", colors: "text/csv", grid: "text/csv", preview: "image/png" };
 const LABELS = { preview: "Download PNG", irb: "Download .irb", colors: "Colors CSV", grid: "Grid CSV" };
+const DL_ICONS = { preview: "image", irb: "file", colors: "table", grid: "table" };
 
 function parseIrb(text) {
   const meta = [], pal = [], grid = [];
@@ -166,29 +198,45 @@ function render(card, m) {
   const irbName = m.files.irb.name;
   const st = { ...parseIrb(new TextDecoder().decode(m.files.irb.bytes)), board: m.board };
   const initial = JSON.stringify({ pal: st.pal, grid: st.grid });
-  const rows = st.grid.length, cols = st.grid[0].length;
-  let files = m.files, dirty = false, tool = "paint", cur = 0, painting = false, last = null;
+  let rows = 0, cols = 0, S = 22;
+  let files = m.files, dirty = false, tool = "paint", cur = 0, painting = false, last = null, melted = false;
   const undo = [], redo = [];
 
   card.innerHTML = `
     <h2></h2>
+    <div class="toolbar">
+      <div class="tgroup">
+        <div class="trow">
+          <button class="tool" data-tool="paint" title="Paint (P)">${icon("paint")}Paint</button>
+          <button class="tool" data-tool="erase" title="Remove bead (E)">${icon("erase")}Erase</button>
+          <button class="tool" data-tool="pick" title="Pick color from a bead (I)">${icon("pick")}Pick</button>
+        </div>
+        <div class="trow">
+          <button class="tool" data-act="recolor" title="Change the selected color everywhere">${icon("recolor")}Change color</button>
+          <button class="tool" data-act="add" title="Add a new color">${icon("add")}Add color</button>
+        </div>
+      </div>
+      <div class="tgroup right">
+        <div class="trow">
+          <button class="tool" data-act="undo" title="Undo (Ctrl+Z)">${icon("undo")}Undo</button>
+          <button class="tool" data-act="redo" title="Redo (Ctrl+Y)">${icon("redo")}Redo</button>
+          <button class="tool" data-act="reset" title="Back to the analysis result">${icon("reset")}Reset</button>
+        </div>
+        <div class="trow">
+          <button class="tool" data-act="melt" title="Simulate ironing: the beads melt together (M)">${icon("melt")}Melt</button>
+        </div>
+      </div>
+    </div>
     <div class="editor">
       <div class="board"><canvas></canvas></div>
       <div class="panel">
-        <div class="row">
-          <button class="tool" data-tool="paint" title="Paint (P)">Paint</button>
-          <button class="tool" data-tool="erase" title="Remove bead (E)">Erase</button>
-          <button class="tool" data-tool="pick" title="Pick color from a bead (I)">Pick</button>
-        </div>
-        <div class="row">
-          <button class="tool" data-act="undo" title="Undo (Ctrl+Z)">Undo</button>
-          <button class="tool" data-act="redo" title="Redo (Ctrl+Y)">Redo</button>
-          <button class="tool" data-act="reset" title="Back to the analysis result">Reset</button>
-        </div>
         <div class="pal"></div>
-        <div class="row">
-          <button class="tool" data-act="recolor" title="Change the selected color everywhere">Change color…</button>
-          <button class="tool" data-act="add" title="Add a new color">+ Add color</button>
+        <div class="sizes">
+          <span class="hint">Size: add or remove a line at</span>
+          <div class="row">
+            ${["top", "bottom", "left", "right"].map((e) => `<span class="edge">${e[0].toUpperCase() + e.slice(1)}
+              <button class="tool" data-edge="${e}" data-d="-1" aria-label="Remove ${e} line" title="Remove ${e} line">${icon("minus")}</button><button class="tool" data-edge="${e}" data-d="1" aria-label="Add ${e} line" title="Add ${e} line">${icon("plus")}</button></span>`).join("")}
+          </div>
         </div>
         <div class="stats"></div>
         <div class="hint">Click or drag on the pattern. Changing a color recolors all beads of that color.</div>
@@ -202,12 +250,38 @@ function render(card, m) {
   const canvas = card.querySelector("canvas"), ctx = canvas.getContext("2d");
   const palEl = card.querySelector(".pal"), statsEl = card.querySelector(".stats"), ci = card.querySelector(".hidden-input");
 
-  const M = 26;
-  const S = Math.max(10, Math.min(26, Math.floor((Math.min(card.clientWidth - 280, 760) - M) / cols)));
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = (M + cols * S + 4) * dpr; canvas.height = (M + rows * S + 4) * dpr;
-  canvas.style.width = M + cols * S + 4 + "px"; canvas.style.height = M + rows * S + 4 + "px";
+  const M = 26, dpr = window.devicePixelRatio || 1;
+  // Size the canvas to the current grid (the grid can be resized).
+  function layout() {
+    rows = st.grid.length; cols = st.grid[0].length;
+    S = Math.max(10, Math.min(26, Math.floor((Math.min(card.clientWidth - 280, 760) - M) / cols)));
+    canvas.width = (M + cols * S + 4) * dpr; canvas.height = (M + rows * S + 4) * dpr;
+    canvas.style.width = M + cols * S + 4 + "px"; canvas.style.height = M + rows * S + 4 + "px";
+  }
 
+  // Draw the pattern at (x0, y0) with cell size s. melt=true: beads fused together after ironing.
+  function paintGrid(c, x0, y0, s, melt, pegs) {
+    const g = st.grid;
+    const has = (i, j) => i >= 0 && j >= 0 && i < g.length && j < g[0].length && g[i][j] >= 0;
+    for (let i = 0; i < g.length; i++) for (let j = 0; j < g[0].length; j++) {
+      const x = x0 + j * s, y = y0 + i * s, k = g[i][j];
+      c.beginPath();
+      if (k < 0) { if (pegs) { c.fillStyle = "#d4d4d4"; c.arc(x + s / 2, y + s / 2, 2, 0, 7); c.fill(); } continue; }
+      if (!melt) {
+        c.fillStyle = st.pal[k]; c.strokeStyle = "#555"; c.lineWidth = 1;
+        c.arc(x + s / 2, y + s / 2, s / 2 - 1, 0, 7); c.fill(); c.stroke();
+        c.beginPath(); c.fillStyle = lighten(st.pal[k]); c.arc(x + s / 2, y + s / 2, s * 0.14, 0, 7); c.fill();
+        continue;
+      }
+      // Melted: the bead grows to fill its cell; corners next to a neighbor become square, the hole shrinks.
+      const L = has(i, j - 1), R = has(i, j + 1), U = has(i - 1, j), D = has(i + 1, j), e = 1;
+      const big = s * 0.5, small = s * 0.08;
+      c.roundRect(x - (L ? e : 0), y - (U ? e : 0), s + (L ? e : 0) + (R ? e : 0), s + (U ? e : 0) + (D ? e : 0),
+        [U || L ? small : big, U || R ? small : big, D || R ? small : big, D || L ? small : big]);
+      c.fillStyle = st.pal[k]; c.fill();
+      c.beginPath(); c.fillStyle = "rgba(0,0,0,.38)"; c.arc(x + s / 2, y + s / 2, s * 0.09, 0, 7); c.fill();
+    }
+  }
   function draw() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -216,14 +290,16 @@ function render(card, m) {
     for (let j = 0; j < cols; j++) if (j === 0 || (j + 1) % 5 === 0) ctx.fillText(j + 1, M + j * S + S / 2, M - 8);
     ctx.textAlign = "right"; ctx.textBaseline = "middle";
     for (let i = 0; i < rows; i++) if (i === 0 || (i + 1) % 5 === 0) ctx.fillText(i + 1, M - 6, M + i * S + S / 2);
-    for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
-      const x = M + j * S, y = M + i * S, k = st.grid[i][j];
-      ctx.beginPath();
-      if (k < 0) { ctx.fillStyle = "#d4d4d4"; ctx.arc(x + S / 2, y + S / 2, 2, 0, 7); ctx.fill(); continue; }
-      ctx.fillStyle = st.pal[k]; ctx.strokeStyle = "#555"; ctx.lineWidth = 1;
-      ctx.arc(x + S / 2, y + S / 2, S / 2 - 1, 0, 7); ctx.fill(); ctx.stroke();
-      ctx.beginPath(); ctx.fillStyle = lighten(st.pal[k]); ctx.arc(x + S / 2, y + S / 2, S * 0.14, 0, 7); ctx.fill();
-    }
+    paintGrid(ctx, M, M, S, melted, true);
+  }
+  // PNG of the melted pattern (no coordinates, no empty pegs), rendered at a fixed large size.
+  function meltedPng() {
+    const s = 40, pad = 24, cv = document.createElement("canvas");
+    cv.width = st.grid[0].length * s + 2 * pad; cv.height = st.grid.length * s + 2 * pad;
+    const c = cv.getContext("2d");
+    c.fillStyle = "#fff"; c.fillRect(0, 0, cv.width, cv.height);
+    paintGrid(c, pad, pad, s, true, false);
+    return new Promise((res) => cv.toBlob(res, "image/png"));
   }
   function counts() {
     const c = st.pal.map(() => 0);
@@ -231,6 +307,7 @@ function render(card, m) {
     return c;
   }
   function refresh() {
+    if (rows !== st.grid.length || cols !== st.grid[0].length) layout();
     draw();
     const c = counts();
     palEl.innerHTML = "";
@@ -251,6 +328,7 @@ function render(card, m) {
     card.querySelector('[data-act="undo"]').disabled = !undo.length;
     card.querySelector('[data-act="redo"]').disabled = !redo.length;
     card.querySelector('[data-act="reset"]').disabled = !dirty;
+    card.querySelector('[data-act="melt"]').classList.toggle("on", melted);
   }
   const snap = () => JSON.stringify({ pal: st.pal, grid: st.grid });
   const restore = (s) => { const o = JSON.parse(s); st.pal = o.pal; st.grid = o.grid; cur = Math.min(cur, st.pal.length - 1); };
@@ -285,6 +363,7 @@ function render(card, m) {
   const acts = {
     undo() { if (undo.length) { redo.push(snap()); restore(undo.pop()); dirty = true; refresh(); } },
     redo() { if (redo.length) { undo.push(snap()); restore(redo.pop()); dirty = true; refresh(); } },
+    melt() { melted = !melted; refresh(); },
     reset() { checkpoint(); restore(initial); dirty = JSON.stringify({ pal: st.pal, grid: st.grid }) !== initial; refresh(); },
     recolor() { ci.dataset.mode = "recolor"; ci.value = st.pal[cur]; ci.click(); },
     add() {
@@ -304,6 +383,18 @@ function render(card, m) {
     }
     recolorCheckpointed = false;
   });
+  function resize(edge, d) {
+    const w = st.grid[0].length, hgt = st.grid.length, blank = () => Array(w).fill(-1);
+    if (d < 0 && ((edge === "top" || edge === "bottom") ? hgt : w) <= 1) return;
+    if (d > 0 && ((edge === "top" || edge === "bottom") ? hgt : w) >= 100) return;
+    checkpoint();
+    if (edge === "top") d > 0 ? st.grid.unshift(blank()) : st.grid.shift();
+    else if (edge === "bottom") d > 0 ? st.grid.push(blank()) : st.grid.pop();
+    else if (edge === "left") st.grid.forEach((r) => (d > 0 ? r.unshift(-1) : r.shift()));
+    else st.grid.forEach((r) => (d > 0 ? r.push(-1) : r.pop()));
+    refresh();
+  }
+  card.querySelectorAll("[data-edge]").forEach((b) => (b.onclick = () => resize(b.dataset.edge, +b.dataset.d)));
   card.querySelectorAll("[data-tool]").forEach((b) => (b.onclick = () => { tool = b.dataset.tool; refresh(); }));
   card.querySelectorAll("[data-act]").forEach((b) => (b.onclick = () => acts[b.dataset.act]()));
 
@@ -322,11 +413,11 @@ function render(card, m) {
     return f;
   }
   const dl = card.querySelector(".dl");
-  for (const k of ["preview", "irb", "colors", "grid"]) {
+  const addDownload = (k) => {
     const b = document.createElement("button");
     b.className = k === "preview" ? "" : "alt";
     b.style.cssText = k === "preview" ? "" : "background:transparent;color:var(--accent);border:1px solid var(--accent)";
-    b.textContent = LABELS[k];
+    b.innerHTML = icon(DL_ICONS[k]) + LABELS[k];
     b.onclick = async () => {
       b.disabled = true;
       try {
@@ -339,9 +430,24 @@ function render(card, m) {
       b.disabled = false;
     };
     dl.append(b);
-  }
+  };
+  addDownload("preview");
+  const mb = document.createElement("button");
+  mb.style.cssText = "background:transparent;color:var(--accent);border:1px solid var(--accent)";
+  mb.title = "Download the melted pattern as an image";
+  mb.innerHTML = icon("melt") + "Download melted PNG";
+  mb.onclick = async () => {
+    mb.disabled = true;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await meltedPng());
+    a.download = irbName.replace(/\.irb$/, "") + "_melted.png"; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    mb.disabled = false;
+  };
+  dl.append(mb);
+  for (const k of ["irb", "colors", "grid"]) addDownload(k);
   const ob = document.createElement("button");
-  ob.className = "orig"; ob.textContent = "View original";
+  ob.className = "orig"; ob.innerHTML = icon("eye") + "View original";
   ob.onclick = () => openModal(orig);
   dl.append(ob);
 
@@ -354,6 +460,7 @@ function render(card, m) {
       else if (k === "p") { tool = "paint"; refresh(); }
       else if (k === "e") { tool = "erase"; refresh(); }
       else if (k === "i") { tool = "pick"; refresh(); }
+      else if (k === "m") acts.melt();
       else return false;
       return true;
     },
@@ -369,6 +476,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ---- zoomable modal ----
+for (const [id, n] of [["zout", "zoomout"], ["zfit", "fit"], ["zin", "zoomin"], ["zclose", "close"]]) $(id).innerHTML = icon(n);
 const modal = $("modal"), stage = $("stage"), zimg = $("zimg");
 let z = { s: 1, x: 0, y: 0, fit: 1 }, lastFocus = null;
 

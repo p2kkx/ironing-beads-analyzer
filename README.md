@@ -45,8 +45,8 @@ It runs the same `beads.py` in WebAssembly (Pyodide), so images never leave your
 Drop an image, see the preview and download the PNG, `.irb` and CSV files.
 The result is an editor: paint beads, erase beads, pick a color from the pattern, change a color
 everywhere, add new colors, undo/redo (`P`, `E`, `I`, `Ctrl+Z`, `Ctrl+Y`). The downloads always reflect
-your edits (PNG, `.irb`, CSVs are re-rendered with the same code as the command line). Edits happen inside
-the detected grid; the motif cannot grow beyond it.
+your edits (PNG, `.irb`, CSVs are re-rendered with the same code as the command line). You can add or remove rows and columns at any edge. "Melt" (`M`) shows how the beads look after ironing,
+when they touch and fuse; "Download melted PNG" saves that image.
 "View original" opens your input image in a zoomable window (mouse wheel, drag, double-click, `+`/`-`/`0` keys, `Esc` to close).
 To try it locally: copy `beads.py` into `site/` and run `python3 -m http.server` there.
 
