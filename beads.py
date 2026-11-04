@@ -2,14 +2,17 @@
 """Bügelperlen-Vorlage (Screenshot) analysieren -> CSV mit Farben.
 
 Erkennt das Raster automatisch (Kreis-Perlen auf Stiftplatte oder Kästchen-Raster),
-liest pro Feld die Farbe aus und schreibt zwei CSVs:
+liest pro Feld die Farbe aus und schreibt:
+  <bild>.irb         alles in einer Textdatei (Format: siehe IRB-FORMAT.md)
   <bild>_farben.csv  Farbe, Hex, Anzahl (sortiert nach Anzahl)
   <bild>_raster.csv  das Muster Zeile für Zeile (Farbnummer pro Feld, leer = keine Perle)
 
-Benutzung:  python3 beads.py bild.png [weitere.png ...] [--pitch 23.5] [--out ordner]
+Benutzung:  python3 beads.py bild.png [weitere.png ...] [--farben 5] [--pitch 23.5] [--out ordner]
 """
 import argparse
 import csv
+import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -244,6 +247,60 @@ def write_csvs(path, labels, pal, out_dir):
     return f1, f2, order, counts, hexes
 
 
+IRB_SYMBOLS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+
+def write_irb(path, labels, pal, order, counts, meta):
+    """Schreibt das Muster als .irb (Spezifikation: IRB-FORMAT.md)."""
+    if len(order) > len(IRB_SYMBOLS):
+        raise SystemExit(f"{len(order)} Farben passen nicht ins .irb-Format (max. {len(IRB_SYMBOLS)}); "
+                         "--farben benutzen")
+    sym = {k: IRB_SYMBOLS[n] for n, k in enumerate(order)}
+    lines = ["IRB 1", "", "[meta]"]
+    lines += [f"{k} = {v}" for k, v in meta.items()]
+    lines += ["", "[palette]", "# symbol  hex      count  name"]
+    for k in order:
+        lines.append(f"{sym[k]}  #%02X%02X%02X  {counts[k]}  {color_name(pal[k])}" % tuple(int(v) for v in pal[k]))
+    lines += ["", "[grid]"]
+    lines += ["".join(sym[k] if k >= 0 else "." for k in row) for row in labels]
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def read_irb(path):
+    """Liest eine .irb-Datei -> (meta: dict, palette: {symbol: (hex, count, name)}, grid: [str])."""
+    lines = Path(path).read_text(encoding="utf-8-sig").splitlines()
+    if not lines or lines[0].split()[:1] != ["IRB"] or lines[0].split()[1:2] != ["1"]:
+        raise ValueError("keine IRB-1-Datei")
+    meta, palette, grid, section = {}, {}, [], None
+    for line in lines[1:]:
+        t = line.strip()
+        if section != "grid" and (not t or t.startswith("#")):
+            continue
+        if t.startswith("[") and t.endswith("]"):
+            section = t[1:-1].strip().lower()
+            continue
+        if section == "meta":
+            k, _, v = t.partition("=")
+            meta[k.strip()] = v.strip()
+        elif section == "palette":
+            parts = t.split(None, 3)
+            palette[parts[0]] = (parts[1].upper(), int(parts[2]), parts[3] if len(parts) > 3 else "")
+        elif section == "grid" and t:
+            grid.append(t)
+    # Validierung nach IRB-FORMAT.md, Abschnitt 5
+    if not grid:
+        raise ValueError("[grid] fehlt oder ist leer")
+    for s_, (hx, _, _) in palette.items():
+        if len(s_) != 1 or s_ not in IRB_SYMBOLS or not re.fullmatch(r"#[0-9A-F]{6}", hx):
+            raise ValueError(f"ungültiger Paletteneintrag: {s_} {hx}")
+    if len({len(r) for r in grid}) != 1:
+        raise ValueError("Rasterzeilen sind unterschiedlich lang")
+    bad = set("".join(grid)) - set(palette) - {"."}
+    if bad:
+        raise ValueError(f"unbekannte Symbole im Raster: {''.join(sorted(bad))}")
+    return meta, palette, grid
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("images", nargs="+")
@@ -253,12 +310,26 @@ def main():
     a = ap.parse_args()
     for img in a.images:
         labels, pal, (px, py, angle) = analyze(img, a.pitch, a.farben)
-        f1, f2, order, counts, hexes = write_csvs(img, labels, pal, a.out or Path(img).parent)
+        out_dir = a.out or Path(img).parent
+        f1, f2, order, counts, hexes = write_csvs(img, labels, pal, out_dir)
+        f3 = out_dir / f"{Path(img).stem}.irb"
+        write_irb(f3, labels, pal, order, counts, {
+            "title": Path(img).stem,
+            "source": Path(img).name,
+            "width": labels.shape[1],
+            "height": labels.shape[0],
+            "beads": sum(counts.values()),
+            "colors": len(order),
+            "pitch_px": round(float(px), 2),
+            "rotation_deg": round(angle, 2),
+            "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "generator": "beads.py",
+        })
         print(f"{img}: Raster {labels.shape[1]}x{labels.shape[0]} (Abstand {px:.1f}px), "
               f"Drehung {angle:.1f}°, {sum(counts.values())} Perlen, {len(order)} Farben")
         for k in order:
             print(f"  {hexes[k]}  {color_name(pal[k]):12s} {counts[k]:5d}")
-        print(f"  -> {f1}\n  -> {f2}")
+        print(f"  -> {f3}\n  -> {f1}\n  -> {f2}")
 
 
 if __name__ == "__main__":
