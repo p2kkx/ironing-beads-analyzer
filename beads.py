@@ -87,6 +87,8 @@ def crop_board(rgb):
     while b > t and rows[b - 1]: b -= 1
     while l < r and cols[l]: l += 1
     while r > l and cols[r - 1]: r -= 1
+    if t >= b or l >= r:  # everything is dark: nothing sensible to crop
+        return rgb
     return rgb[t:b, l:r]
 
 
