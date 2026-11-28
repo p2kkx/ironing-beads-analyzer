@@ -4,6 +4,8 @@ Reads an image of an ironing-bead (fuse bead, Perler, Hama) template or a photo 
 and works out the pattern: which color sits where, how many beads of each color you need,
 and how large the board has to be.
 
+Source code: <https://github.com/p2kkx/ironing-beads-analyzer>
+
 ![Example preview](docs/example-preview.png)
 
 ## Installation
