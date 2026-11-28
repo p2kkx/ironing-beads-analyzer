@@ -109,3 +109,12 @@ The `.irb` format is meant for other programs and agents. The specification is i
 from beads import read_irb
 meta, palette, grid = read_irb("template.irb")
 ```
+
+## Licence and credits
+
+Licensed under the [MIT licence](LICENSE).
+
+- **Libraries:** [Pillow](https://python-pillow.org/) and [NumPy](https://numpy.org/) (BSD-3-Clause); the browser version runs [Pyodide](https://pyodide.org/) (MPL-2.0), loaded from a CDN.
+- **Fonts:** DejaVu Sans in `site/fonts/` under the DejaVu licence (see `site/fonts/LICENSE-DejaVu.txt`).
+- "Perler", "Hama" and other names of bead brands are trademarks of their owners; this project is not affiliated with them.
+- The example screenshots that showed third-party characters were removed from the repository; try the tool with your own templates.
