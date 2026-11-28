@@ -41,8 +41,8 @@ python3 beads.py *.png --out results          # several images at once
 
 ## Web version
 
-A browser version lives in `site/` and is published with GitLab Pages
-(<https://longman3.gitlab.io/ironing-beads-analyzer/>, see `.gitlab-ci.yml`).
+A browser version lives in `site/` and is published with GitHub Pages
+(<https://p2kkx.github.io/ironing-beads-analyzer/>, see `.github/workflows/pages.yml`).
 It runs the same `beads.py` in WebAssembly (Pyodide), so images never leave your computer.
 Drop an image, see the preview and download the PNG, `.irb` and CSV files.
 The result is an editor: paint beads, erase beads, pick a color from the pattern, change a color

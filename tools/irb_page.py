@@ -1,4 +1,4 @@
-"""Renders IRB-FORMAT.md to a standalone HTML page (used by the GitLab Pages job)."""
+"""Renders IRB-FORMAT.md to a standalone HTML page (used by the GitHub Pages workflow)."""
 import sys
 import markdown
 
