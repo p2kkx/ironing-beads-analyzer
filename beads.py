@@ -87,7 +87,8 @@ def find_offset(gray, pitch, axis):
 def crop_board(rgb):
     """Cut off dark window/screen borders on the outside (from the edges inward only)."""
     dark = rgb.mean(2) < 80
-    rows, cols = dark.mean(1) > 0.6, dark.mean(0) > 0.6
+    # Only (almost) completely dark lines are a border; an edge line with a few beads on black ground is not.
+    rows, cols = dark.mean(1) > 0.97, dark.mean(0) > 0.97
     t, b, l, r = 0, len(rows), 0, len(cols)
     while t < b and rows[t]: t += 1
     while b > t and rows[b - 1]: b -= 1

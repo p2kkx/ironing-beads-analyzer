@@ -72,13 +72,12 @@
   .hint { font-size:.75rem; color:var(--muted); }
   .picker { display:flex; flex-direction:column; gap:8px; padding:10px; border:1px solid var(--line); border-radius:8px; }
   .picker[hidden] { display:none; }
-  .picker label { flex-direction:row; align-items:center; gap:8px; font-size:.8rem; }
-  .picker label span { width:1.2em; }
-  .picker input[type=range] { flex:1; -webkit-appearance:none; appearance:none; height:16px; border-radius:8px; border:1px solid #555; margin:0; }
-  .picker input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:8px; height:22px; border-radius:3px; background:#fff; border:2px solid #222; }
-  .picker input[type=range]::-moz-range-thumb { width:6px; height:20px; border-radius:3px; background:#fff; border:2px solid #222; }
+  .picker .pkrow { display:flex; gap:10px; }
+  .picker canvas { border-radius:6px; border:1px solid #555; touch-action:none; cursor:crosshair; }
+  .picker canvas[data-sv] { flex:1; min-width:0; max-width:260px; height:auto; }
   .picker .chips { display:flex; align-items:center; gap:8px; font-size:.8rem; color:var(--muted); }
   .picker .chip2 { width:44px; height:32px; border-radius:6px; border:1px solid #555; }
+  .picker .hexin { width:7.5em; padding:6px 8px; font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
   .dd { position:relative; }
   .dd summary { list-style:none; display:inline-flex; align-items:center; gap:6px; padding:7px 14px; border-radius:6px; background:var(--accent); color:var(--accent-fg); font-size:.9rem; cursor:pointer; user-select:none; }
   .dd summary::-webkit-details-marker { display:none; }
@@ -313,10 +312,8 @@ function buildCard(card, id) {
       <div class="panel"><div class="pal"></div></div>
       <div class="panel">
         <div class="picker" hidden>
-          <div class="chips"><span class="chip2" data-was></span>was<span class="chip2" data-now></span><b data-hex></b></div>
-          <label><span>H</span><input type="range" min="0" max="360" data-c="0"></label>
-          <label><span>S</span><input type="range" min="0" max="100" data-c="1"></label>
-          <label><span>L</span><input type="range" min="0" max="100" data-c="2"></label>
+          <div class="pkrow"><canvas data-sv width="240" height="170"></canvas><canvas data-hue width="24" height="170"></canvas></div>
+          <div class="chips"><span class="chip2" data-was></span>was<span class="chip2" data-now></span><input class="hexin" data-hex maxlength="7" spellcheck="false"></div>
           <div class="row"><button type="button" data-pk="ok">Done</button><button type="button" class="tool" data-pk="cancel">Cancel</button></div>
         </div>
         <div class="sizes">
@@ -498,37 +495,65 @@ function buildCard(card, id) {
       openPicker(true);
     },
   };
-  // Color picker (HSL sliders with colored tracks) next to the pattern. It starts at the selected color.
-  const pk = card.querySelector(".picker"), sl = [...pk.querySelectorAll("input")];
-  const toHsl = (hex) => {
+  // Color picker: saturation/brightness square plus hue bar, next to the pattern. It starts at the selected color.
+  const pk = card.querySelector(".picker"), svC = pk.querySelector("[data-sv]"), hueC = pk.querySelector("[data-hue]");
+  const svx = svC.getContext("2d"), huex = hueC.getContext("2d"), hexIn = pk.querySelector("[data-hex]");
+  let ph = 0, ps = 1, pv = 1;  // hue 0..360, saturation and brightness 0..1
+  const hsv2hex = (h, s, v) => {
+    const f = (n) => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+    return "#" + [f(5), f(3), f(1)].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
+  };
+  const hex2hsv = (hex) => {
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
-    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
-    const s = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
-    const h = !d ? 0 : mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
-    return [Math.round(h * 60), Math.round(s * 100), Math.round(l * 100)];
+    const mx = Math.max(r, g, b), d = mx - Math.min(r, g, b);
+    const h = !d ? ph : 60 * (mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4);
+    return [h, mx ? d / mx : 0, mx];
   };
-  const toHex = (h, s, l) => {
-    s /= 100; l /= 100;
-    const f = (n) => { const k = (n + h / 30) % 12; return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
-    return "#" + [f(0), f(8), f(4)].map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
-  };
-  function pickerUpdate() {
-    const [h, s, l] = sl.map((i) => +i.value), hex = toHex(h, s, l);
-    sl[0].style.background = "linear-gradient(to right," + [0, 60, 120, 180, 240, 300, 360].map((x) => `hsl(${x},${s}%,${l}%)`).join(",") + ")";
-    sl[1].style.background = `linear-gradient(to right,hsl(${h},0%,${l}%),hsl(${h},100%,${l}%))`;
-    sl[2].style.background = `linear-gradient(to right,#000,hsl(${h},${s}%,50%),#fff)`;
-    st.pal[cur] = hex; pk.querySelector("[data-now]").style.background = hex; pk.querySelector("[data-hex]").textContent = hex.toUpperCase();
-    refresh();
+  function drawPicker() {
+    const W = svC.width, H = svC.height;
+    svx.fillStyle = `hsl(${ph},100%,50%)`; svx.fillRect(0, 0, W, H);
+    let g = svx.createLinearGradient(0, 0, W, 0); g.addColorStop(0, "#fff"); g.addColorStop(1, "rgba(255,255,255,0)");
+    svx.fillStyle = g; svx.fillRect(0, 0, W, H);
+    g = svx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "#000");
+    svx.fillStyle = g; svx.fillRect(0, 0, W, H);
+    svx.beginPath(); svx.arc(ps * W, (1 - pv) * H, 6, 0, 7); svx.lineWidth = 3; svx.strokeStyle = "#000"; svx.stroke();
+    svx.lineWidth = 1.5; svx.strokeStyle = "#fff"; svx.stroke();
+    const hg = huex.createLinearGradient(0, 0, 0, hueC.height);
+    for (let i = 0; i <= 6; i++) hg.addColorStop(i / 6, `hsl(${i * 60},100%,50%)`);
+    huex.fillStyle = hg; huex.fillRect(0, 0, hueC.width, hueC.height);
+    const y = ph / 360 * hueC.height;
+    huex.lineWidth = 3; huex.strokeStyle = "#000"; huex.strokeRect(0, y - 2, hueC.width, 4);
+    huex.lineWidth = 1.5; huex.strokeStyle = "#fff"; huex.strokeRect(0, y - 2, hueC.width, 4);
   }
+  function pickerUpdate(fromUser = true) {
+    const hex = hsv2hex(ph, ps, pv);
+    if (fromUser) st.pal[cur] = hex;
+    pk.querySelector("[data-now]").style.background = hex;
+    if (document.activeElement !== hexIn) hexIn.value = hex.toUpperCase();
+    drawPicker();
+    if (fromUser) refresh();
+  }
+  const drag2 = (c, fn) => {  // pointer drag on a canvas: fn gets x, y in 0..1
+    const at = (e) => { const r = c.getBoundingClientRect(); fn(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))); pickerUpdate(); };
+    c.addEventListener("pointerdown", (e) => { c.setPointerCapture(e.pointerId); c._d = true; at(e); });
+    c.addEventListener("pointermove", (e) => { if (c._d) at(e); });
+    c.addEventListener("pointerup", () => { c._d = false; });
+  };
+  drag2(svC, (x, y) => { ps = x; pv = 1 - y; });
+  drag2(hueC, (x, y) => { ph = y * 360; });
+  hexIn.addEventListener("input", () => {
+    const t = hexIn.value.startsWith("#") ? hexIn.value : "#" + hexIn.value;
+    if (/^#[0-9a-f]{6}$/i.test(t)) { [ph, ps, pv] = hex2hsv(t.toLowerCase()); pickerUpdate(); }
+  });
+  hexIn.addEventListener("blur", () => pickerUpdate(false));
   function openPicker(isNew) {
     const was = st.pal[cur];
     checkpoint();
     if (isNew) { st.pal.push(was); cur = st.pal.length - 1; tool = "paint"; }
-    toHsl(was).forEach((v, i) => (sl[i].value = v));
+    [ph, ps, pv] = hex2hsv(was);
     pk.querySelector("[data-was]").style.background = was;
-    pk.hidden = false; pickerUpdate();
+    pk.hidden = false; pickerUpdate(false); refresh();
   }
-  sl.forEach((i) => i.addEventListener("input", pickerUpdate));
   pk.querySelector('[data-pk="ok"]').onclick = () => { pk.hidden = true; };
   pk.querySelector('[data-pk="cancel"]').onclick = () => { pk.hidden = true; restore(undo.pop()); redo.length = 0; refresh(); };
   function resize(edge, d) {
