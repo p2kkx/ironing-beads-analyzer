@@ -50,13 +50,19 @@ def find_pitch(gray, axis):
     ac /= ac[0]
     lo, hi = 6, min(150, len(ac) // 3)
     peaks = [i for i in range(lo, hi) if ac[i] >= ac[i - 1] and ac[i] >= ac[i + 1]]
-    best = max(ac[i] for i in peaks)
-    p = next(i for i in peaks if ac[i] > 0.6 * best)  # smallest strong period
-    # Subpixel refinement: pick the period whose multiples k*p all land on peaks
     lags = np.arange(len(ac))
-    cands = np.arange(p - 1.5, p + 1.5, 0.01)
-    scores = [np.interp(np.arange(c, len(ac) * 0.6, c), lags, ac).mean() for c in cands]
-    return float(cands[int(np.argmax(scores))])
+
+    def refine(p):  # subpixel: the period whose multiples k*p all land on peaks, with its score
+        cands = np.arange(p - 1.5 - 0.03 * p, p + 1.5 + 0.03 * p, 0.05)
+        scores = [np.interp(np.arange(c, len(ac) * 0.6, c), lags, ac).mean() for c in cands]
+        i = int(np.argmax(scores))
+        return float(cands[i]), float(scores[i])
+
+    refined = [refine(p) for p in peaks]
+    best = max(s for _, s in refined)
+    # Smallest period whose multiples are also strong. Sub-periods (bead holes, ring edges) have
+    # strong peaks of their own but their multiples miss the real peaks, so they score low.
+    return next(p for p, s in refined if s >= 0.6 * best)
 
 
 def find_offset(gray, pitch, axis):
@@ -117,7 +123,8 @@ def border_color(rgb):
     return np.median(b, 0)
 
 
-def analyze(path, pitch=None, max_colors=None):
+def analyze(path, pitch=None, max_colors=None, offset=False):
+    """offset=True: every second row is shifted by half a bead (hexagonal pegboards)."""
     rgb = np.asarray(Image.open(path).convert("RGB")).astype(float)
     rgb = crop_board(rgb)
     bg = border_color(rgb)
@@ -135,23 +142,38 @@ def analyze(path, pitch=None, max_colors=None):
             return find_pitch(gray, axis)
         except (ValueError, StopIteration):  # no periodic structure found
             return None
-    px, py = (pitch, pitch) if pitch else (detect(1), detect(0))
-    # No grid detected: assume 50 cells along the longer side (shortcut: fixed guess, user can set --pitch)
-    px = py = px or py or max(h, w) / 50
-    p = min(px, py)
+    if offset:
+        # Along x all rows together repeat every half bead; the row spacing is ROW * bead spacing.
+        if pitch:
+            px, py = pitch, pitch * ROW
+        else:
+            dx, dy = detect(1), detect(0)
+            px = 2 * dx if dx else None
+            if px and dy and abs(dy / ROW - px) > 0.15 * px:  # inconsistent: trust the vertical period
+                px = dy / ROW
+            px = px or (dy / ROW if dy else max(h, w) / 50)
+            py = px * ROW
+        p = px
+    else:
+        px, py = (pitch, pitch) if pitch else (detect(1), detect(0))
+        # No grid detected: assume 50 cells along the longer side (shortcut: fixed guess, user can set --pitch)
+        px = py = px or py or max(h, w) / 50
+        p = min(px, py)
     ang = np.linspace(0, 2 * np.pi, 24, endpoint=False)
     dirs = np.stack([np.sin(ang), np.cos(ang)], 1)
     # Measure color on a ring around the center (skips bead holes and peg dots)
     sample = np.concatenate([dirs * p * rad for rad in (0.24, 0.32)])
     radii = np.arange(0.36, 0.49, 0.03) * p  # range where the outline of round beads lies
 
-    def measure(ox, oy):
-        xs, ys = np.arange(ox, w, px), np.arange(oy, h, py)
-        colors = np.zeros((len(ys), len(xs), 3))
-        valid = np.zeros((len(ys), len(xs)), bool)
+    def measure(ox, oy, par=0):
+        # par: rows with i % 2 == par are shifted by half a bead (only used with offset)
+        ys = np.arange(oy, h, py)
+        xs = np.arange(ox, w, px)[None, :] + np.where(np.arange(len(ys)) % 2 == par, px / 2 if offset else 0, 0)[:, None]
+        colors = np.zeros((len(ys), xs.shape[1], 3))
+        valid = np.zeros((len(ys), xs.shape[1]), bool)
         spread = []
         for i, y in enumerate(ys):
-            for j, x in enumerate(xs):
+            for j, x in enumerate(xs[i]):
                 if not (p * 0.35 <= y < h - p * 0.35 - 1 and p * 0.35 <= x < w - p * 0.35 - 1):
                     continue  # cell is not fully inside the image
                 pts = np.rint(sample + (y, x)).astype(int)
@@ -159,17 +181,18 @@ def analyze(path, pitch=None, max_colors=None):
                 colors[i, j] = np.median(vals, 0)
                 valid[i, j] = True
                 spread.append(np.abs(vals - colors[i, j]).mean())
-        return xs, ys, colors, valid, np.mean(spread)
+        return xs, ys, colors, valid, np.mean(spread), par
 
     # Center vs. gap: take the phase where the measuring rings are most uniform
-    cx, cy = find_offset(gray, px, 1), find_offset(gray, py, 0)
-    xs, ys, colors, valid, _ = min((measure(ox, oy) for ox in cx for oy in cy), key=lambda m: m[4])
+    cx, cy = find_offset(gray, px / 2 if offset else px, 1), find_offset(gray, py, 0)
+    xs, ys, colors, valid, _, par = min((measure(ox, oy, q) for ox in cx for oy in cy for q in ((0, 1) if offset else (0,))),
+                                        key=lambda m: m[4])
 
-    rows, cols = len(ys), len(xs)
+    rows, cols = xs.shape
     beads = valid.copy()
     outlined = np.zeros_like(beads)  # white beads with a visible outline: definitely a bead
     for i, y in enumerate(ys):
-        for j, x in enumerate(xs):
+        for j, x in enumerate(xs[i]):
             if valid[i, j] and colors[i, j].min() > 245:
                 # Pure white: only a bead if a dark circular outline surrounds it,
                 # otherwise empty cell / empty peg / background
@@ -190,7 +213,12 @@ def analyze(path, pitch=None, max_colors=None):
             continue
         seen[i, j] = True
         beads[i, j] = False
-        for a, b in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)):
+        if offset:  # six neighbors: a shifted row touches columns j and j+1 above/below, a normal row j-1 and j
+            d = (0, 1) if i % 2 == par else (-1, 0)
+            nbrs = [(i, j + 1), (i, j - 1)] + [(i + v, j + e) for v in (1, -1) for e in d]
+        else:
+            nbrs = [(i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)]
+        for a, b in nbrs:
             if 0 <= a < rows and 0 <= b < cols and near_bg[a, b] and not seen[a, b]:
                 stack.append((a, b))
 
@@ -225,10 +253,25 @@ def analyze(path, pitch=None, max_colors=None):
         pal = [np.median(groups[k], 0) if k in groups else np.zeros(3) for k in range(len(palette))]
 
     # Crop to the bounding box of the beads
-    ii, jj = np.nonzero(beads)
-    if len(ii):
-        labels = labels[ii.min(): ii.max() + 1, jj.min(): jj.max() + 1]
-    return labels, pal, (px, py, angle)
+    def crop(lab, q):
+        ii, jj = np.nonzero(lab >= 0)
+        if not len(ii):
+            return lab, q
+        return lab[ii.min(): ii.max() + 1, jj.min(): jj.max() + 1], (q - ii.min()) % 2
+
+    best = crop(labels, par)
+    if offset:
+        # The same picture has two descriptions (the other row parity is shifted, some columns move by one):
+        # take the narrower one, on a tie the one whose first row is not shifted.
+        alt = np.full((rows, cols + 1), -1)
+        for i in range(rows):
+            alt[i, int(i % 2 == par):][:cols] = labels[i]
+        other = crop(alt, 1 - par)
+        key = lambda c: (c[0].shape[1], c[1] == 0)
+        best = min(best, other, key=key)
+    labels, par = best
+    # shifted_rows: "odd"/"even" = which rows (counted from 1) sit half a bead to the right, None = square grid
+    return labels, pal, (px, py, angle, (("odd", "even")[par] if offset else None))
 
 
 def write_csvs(path, labels, pal, out_dir):
@@ -254,6 +297,9 @@ def write_csvs(path, labels, pal, out_dir):
         for row in labels:
             wr.writerow([num[k] if k >= 0 else "" for k in row])
     return f1, f2, order, counts, hexes
+
+
+ROW = 3 ** 0.5 / 2  # row spacing / bead spacing on offset (hexagonal) boards
 
 
 IRB_SYMBOLS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
@@ -304,10 +350,21 @@ def read_irb(path):
             raise ValueError(f"invalid palette entry: {s_} {hx}")
     if len({len(r) for r in grid}) != 1:
         raise ValueError("grid rows have different lengths")
+    meta_shifted(meta)  # validates layout / shifted_rows
     bad = set("".join(grid)) - set(palette) - {"."}
     if bad:
         raise ValueError(f"unknown symbols in grid: {''.join(sorted(bad))}")
     return meta, palette, grid
+
+
+def meta_shifted(meta):
+    """'odd' / 'even' (rows counted from 1 that sit half a bead to the right) for layout = offset, else None."""
+    if meta.get("layout", "square").lower() != "offset":
+        return None
+    v = meta.get("shifted_rows", "odd").lower()
+    if v not in ("odd", "even"):
+        raise ValueError(f"shifted_rows must be odd or even, not '{v}'")
+    return v
 
 
 def norm_board(board):
@@ -365,7 +422,7 @@ def _font(size, bold=False):
     return ImageFont.load_default(size=size)
 
 
-def render_preview(path, title, labels, pal, order, counts, board=None, pitch=None):
+def render_preview(path, title, labels, pal, order, counts, board=None, pitch=None, shifted=None):
     """Preview image: pattern on the left, legend (colors, counts, size) on the right.
 
     With a board size, the motif is placed in the top-left corner of the needed boards
@@ -383,13 +440,18 @@ def render_preview(path, title, labels, pal, order, counts, board=None, pitch=No
         padded[:rows, :cols] = labels
         labels, (rows, cols) = padded, padded.shape
     S, M = 22, 34                      # cell size, margin for coordinates
+    R = ROW if shifted else 1          # row spacing in cells
+    par = ("odd", "even").index(shifted) if shifted else None  # 0-based rows with i % 2 == par are shifted
+    sh = lambda i: S / 2 if par is not None and i % 2 == par else 0
+    gw = cols * S + (S // 2 if shifted else 0)             # grid width / height in pixels
+    gh = int((rows - 1) * R * S + S)
     f_small, f, f_bold, f_title = _font(11), _font(15), _font(15, True), _font(20, True)
     sym = {k: IRB_SYMBOLS[n] if n < len(IRB_SYMBOLS) else "?" for n, k in enumerate(order)}
 
     legend_w = 330
     legend_h = 60 + 30 * len(order) + 40 + 24 * len(info) + 20
-    W = M + cols * S + 20 + legend_w
-    H = max(M + rows * S + 20, legend_h, 200)
+    W = M + gw + 20 + legend_w
+    H = max(M + gh + 20, legend_h, 200)
     im = Image.new("RGB", (W, H), "white")
     d = ImageDraw.Draw(im)
 
@@ -399,16 +461,16 @@ def render_preview(path, title, labels, pal, order, counts, board=None, pitch=No
             d.text((M + j * S + S / 2, M - 6), str(j + 1), fill="#888", font=f_small, anchor="ms")
     for i in range(rows):
         if (i + 1) % 5 == 0 or i == 0:
-            d.text((M - 6, M + i * S + S / 2), str(i + 1), fill="#888", font=f_small, anchor="rm")
-    d.rectangle([M - 2, M - 2, M + cols * S + 1, M + rows * S + 1], outline="#ccc")
+            d.text((M - 6, M + i * R * S + S / 2), str(i + 1), fill="#888", font=f_small, anchor="rm")
+    d.rectangle([M - 2, M - 2, M + gw + 1, M + gh + 1], outline="#ccc")
     if board:  # board edges
         for t in range(0, cols + 1, bw):
-            d.line([M + t * S, M - 2, M + t * S, M + rows * S + 1], fill="#555", width=2)
+            d.line([M + t * S, M - 2, M + t * S, M + gh + 1], fill="#555", width=2)
         for t in range(0, rows + 1, bh):
-            d.line([M - 2, M + t * S, M + cols * S + 1, M + t * S], fill="#555", width=2)
+            d.line([M - 2, M + t * R * S, M + gw + 1, M + t * R * S], fill="#555", width=2)
     for i in range(rows):
         for j in range(cols):
-            x, y, k = M + j * S, M + i * S, labels[i, j]
+            x, y, k = M + j * S + sh(i), M + i * R * S, labels[i, j]
             if k < 0:
                 d.ellipse([x + S / 2 - 2, y + S / 2 - 2, x + S / 2 + 2, y + S / 2 + 2], fill="#d4d4d4")
                 continue
@@ -418,7 +480,7 @@ def render_preview(path, title, labels, pal, order, counts, board=None, pitch=No
                       fill=tuple(min(255, int(v * 0.6 + 255 * 0.4)) for v in c))  # hole
 
     # Legend
-    lx, ly = M + cols * S + 30, M - 10
+    lx, ly = M + gw + 30, M - 10
     while len(title) > 4 and d.textlength(title, font=f_title) > legend_w - 40:
         title = title[:-2] + "…"
         title = title[:-2] + "…" if d.textlength(title, font=f_title) > legend_w - 40 else title
@@ -491,12 +553,12 @@ class HelpfulParser(argparse.ArgumentParser):
         self.exit(2, f"\nError: {message}\n")
 
 
-def process(img, out_dir, pitch=None, max_colors=None, board=None):
+def process(img, out_dir, pitch=None, max_colors=None, board=None, offset=False):
     """Analyze one image and write all output files into out_dir.
 
     Returns (summary_lines, files) where files maps "irb", "colors", "grid", "preview" to paths."""
     out_dir = Path(out_dir)
-    labels, pal, (px, py, angle) = analyze(img, pitch, max_colors)
+    labels, pal, (px, py, angle, shifted) = analyze(img, pitch, max_colors, offset)
     f1, f2, order, counts, hexes = write_csvs(img, labels, pal, out_dir)
     f3 = out_dir / f"{Path(img).stem}.irb"
     write_irb(f3, labels, pal, order, counts, {
@@ -504,6 +566,7 @@ def process(img, out_dir, pitch=None, max_colors=None, board=None):
         "source": Path(img).name,
         "width": labels.shape[1],
         "height": labels.shape[0],
+        **({"layout": "offset", "shifted_rows": shifted} if shifted else {}),
         "beads": sum(counts.values()),
         "colors": len(order),
         "pitch_px": round(float(px), 2),
@@ -512,9 +575,9 @@ def process(img, out_dir, pitch=None, max_colors=None, board=None):
         "generator": "beads.py",
     })
     f4 = out_dir / f"{Path(img).stem}_preview.png"
-    render_preview(f4, Path(img).stem, labels, pal, order, counts, board, px)
+    render_preview(f4, Path(img).stem, labels, pal, order, counts, board, px, shifted)
     summary = [f"{img}: grid {labels.shape[1]}x{labels.shape[0]} (spacing {px:.1f}px), "
-               f"rotation {angle:.1f}°, {sum(counts.values())} beads, {len(order)} colors"]
+               f"{'offset rows, ' if shifted else ''}rotation {angle:.1f}°, {sum(counts.values())} beads, {len(order)} colors"]
     summary += [f"  {hexes[k]}  {color_name(pal[k]):12s} {counts[k]:5d}" for k in order]
     summary += [f"  {line}" for line in board_info(labels.shape[1], labels.shape[0], board)]
     return summary, {"irb": f3, "colors": f1, "grid": f2, "preview": f4}
@@ -541,7 +604,7 @@ def export_irb(irb_path, out_dir, board=None):
     f3 = out_dir / f"{stem}.irb"
     write_irb(f3, labels, pal, order, counts, meta)
     f4 = out_dir / f"{stem}_preview.png"
-    render_preview(f4, meta.get("title", stem), labels, pal, order, counts, board, meta.get("pitch_px"))
+    render_preview(f4, meta.get("title", stem), labels, pal, order, counts, board, meta.get("pitch_px"), meta_shifted(meta))
     return {"irb": f3, "colors": f1, "grid": f2, "preview": f4}
 
 
@@ -556,6 +619,8 @@ def main():
     ap.add_argument("--board", type=parse_board, metavar="W[xH]",
                     help="size of your pegboard in pegs, width x height (one number = square); "
                          "the motif is placed in its top-left corner (default: auto, size taken from the motif)")
+    ap.add_argument("--offset", action="store_true",
+                    help="every second row is shifted by half a bead (hexagonal pegboards)")
     ap.add_argument("--out", type=Path, metavar="FOLDER", help="output folder (default: next to the image)")
     ap.add_argument("--no-viewer", action="store_true", help="do not open the preview automatically")
     a = ap.parse_args()
@@ -571,7 +636,7 @@ def main():
     previews, failed = [], 0
     for img in a.images:
         try:
-            summary, files = process(img, a.out or Path(img).parent, a.pitch, a.colors, a.board)
+            summary, files = process(img, a.out or Path(img).parent, a.pitch, a.colors, a.board, a.offset)
         except Exception as e:  # broken image, no grid detected, ...
             print(f"{img}: could not be analyzed ({type(e).__name__}: {e})")
             failed += 1

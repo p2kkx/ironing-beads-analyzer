@@ -53,7 +53,7 @@ files = beads.export_irb(a["path"], a["out"], a["board"])
 
 onmessage = async (e) => {
   if (e.data.type === "export") return doExport(e.data);
-  const { id, name, bytes, pitch, colors, board } = e.data;
+  const { id, name, bytes, pitch, colors, board, offset } = e.data;
   try {
     ready = ready || init();
     const py = await ready;
@@ -61,10 +61,10 @@ onmessage = async (e) => {
     const dir = `/work/${id}`;
     py.FS.mkdirTree(dir);
     py.FS.writeFile(`${dir}/${name}`, new Uint8Array(bytes));
-    py.globals.set("args", py.toPy({ path: `${dir}/${name}`, out: dir, pitch, colors, board }));
+    py.globals.set("args", py.toPy({ path: `${dir}/${name}`, out: dir, pitch, colors, board, offset }));
     const summary = py.runPython(`
 a = args.to_py() if hasattr(args, "to_py") else args
-summary, files = beads.process(a["path"], a["out"], a["pitch"], a["colors"], a["board"])
+summary, files = beads.process(a["path"], a["out"], a["pitch"], a["colors"], a["board"], a["offset"])
 "\\n".join(summary) + "\\n\\u0000" + "\\n".join(f"{k}={v}" for k, v in files.items())
 `);
     const [text, fileList] = summary.split("\n\u0000");

@@ -22,6 +22,7 @@
   #drop.over { border-color:var(--accent); color:var(--fg); }
   .opts { display:flex; flex-wrap:wrap; gap:16px; margin-top:14px; }
   label { display:flex; flex-direction:column; font-size:.85rem; color:var(--muted); gap:4px; }
+  select { padding:6px 8px; font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
   input[type=number] { width:130px; padding:6px 8px; font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
   button, a.btn { display:inline-flex; align-items:center; gap:6px; padding:7px 14px; font:inherit; font-size:.9rem; color:var(--accent-fg); background:var(--accent); border:0; border-radius:6px; cursor:pointer; text-decoration:none; }
   button:disabled { opacity:.5; cursor:default; }
@@ -92,10 +93,11 @@
     <div class="opts">
       <label>Max colors (optional)<input id="colors" type="number" min="1" placeholder="auto"></label>
       <label>Grid spacing in px (optional)<input id="pitch" type="number" min="4" step="0.1" placeholder="auto"></label>
+      <label>Grid layout<select id="layout"><option value="square">Square</option><option value="offset">Offset rows (hexagonal)</option></select></label>
       <label>Board width, pegs (optional)<input id="boardw" type="number" min="1" placeholder="auto"></label>
       <label>Board height, pegs (optional)<input id="boardh" type="number" min="1" placeholder="auto"></label>
     </div>
-    <p style="margin:12px 0 0;font-size:.85rem;color:var(--muted)">Photos usually need “Max colors” (e.g. 5).<br>Use “Grid spacing” only if the detected grid is off (if none is found, 50 cells along the longer side are assumed).<br>Changed a setting? Use “Re-analyze” on a result.<br>With a board size the motif is placed in the board’s top-left corner.<br>On auto only the motif size is shown.</p>
+    <p style="margin:12px 0 0;font-size:.85rem;color:var(--muted)">Photos usually need “Max colors” (e.g. 5).<br>Use “Grid spacing” only if the detected grid is off (if none is found, 50 cells along the longer side are assumed).<br>Changed a setting? Use “Re-analyze” on a result.<br>“Offset rows”: every second row sits half a bead to the side (hexagonal pegboards).<br>With a board size the motif is placed in the board’s top-left corner.<br>On auto only the motif size is shown.</p>
   </div>
 
   <div id="status"></div>
@@ -211,14 +213,18 @@ function parseIrb(text) {
     else if (sec === "palette") { const p = t.split(/\s+/); pal.push({ sym: p[0], hex: p[1].toLowerCase() }); }
   }
   const idx = Object.fromEntries(pal.map((p, i) => [p.sym, i]));
-  return { meta, pal: pal.map((p) => p.hex), grid: grid.map((r) => [...r].map((c) => idx[c] ?? -1)) };
+  const kv = (k) => (meta.map((l) => l.match(new RegExp("^" + k + "\\s*=\\s*(\\S+)", "i"))).find(Boolean) || [])[1]?.toLowerCase();
+  // par: null = square grid; otherwise rows with (0-based) index % 2 === par sit half a bead to the right
+  const par = kv("layout") === "offset" ? (kv("shifted_rows") === "even" ? 1 : 0) : null;
+  return { par, meta: meta.filter((l) => !/^(layout|shifted_rows)\s*=/i.test(l)), pal: pal.map((p) => p.hex), grid: grid.map((r) => [...r].map((c) => idx[c] ?? -1)) };
 }
 function serializeIrb(st) {
-  const out = ["IRB 1", "", "[meta]", ...st.meta, "", "[palette]"];
+  const out = ["IRB 1", "", "[meta]", ...st.meta, ...(st.par == null ? [] : ["layout = offset", `shifted_rows = ${st.par ? "even" : "odd"}`]), "", "[palette]"];
   st.pal.forEach((hex, i) => out.push(`${SYMS[i]}  ${hex.toUpperCase()}  0  Color`));
   out.push("", "[grid]", ...st.grid.map((r) => r.map((k) => (k < 0 ? "." : SYMS[k])).join("")));
   return out.join("\n") + "\n";
 }
+const ROWK = Math.sqrt(3) / 2; // row spacing on offset boards, in beads
 const lighten = (hex) => {
   const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   return "rgb(" + v.map((c) => Math.min(255, Math.round(c * 0.6 + 255 * 0.4))).join(",") + ")";
@@ -229,7 +235,8 @@ function render(card, m) {
   const irbName = m.files.irb.name;
   const st = { ...parseIrb(new TextDecoder().decode(m.files.irb.bytes)), board: m.board };
   const board0 = m.board;
-  const initial = JSON.stringify({ pal: st.pal, grid: st.grid });
+  const initial = JSON.stringify({ pal: st.pal, grid: st.grid, par: st.par });
+  const hx = () => st.par != null, rowK = () => (hx() ? ROWK : 1), shOf = (i) => (hx() && i % 2 === st.par ? 0.5 : 0);
   let rows = 0, cols = 0, dRows = 0, dCols = 0, S = 22;
   let files = m.files, dirty = false, tool = "paint", cur = 0, painting = false, last = null, melted = false;
   const undo = [], redo = [];
@@ -288,9 +295,11 @@ function render(card, m) {
     rows = st.grid.length; cols = st.grid[0].length;
     const b = st.board;  // with a board size the view is padded to whole boards
     dRows = b ? Math.ceil(rows / b[1]) * b[1] : rows; dCols = b ? Math.ceil(cols / b[0]) * b[0] : cols;
-    S = Math.max(10, Math.min(26, Math.floor((Math.min(card.clientWidth - 280, 760) - M) / dCols)));
-    canvas.width = (M + dCols * S + 4) * dpr; canvas.height = (M + dRows * S + 4) * dpr;
-    canvas.style.width = M + dCols * S + 4 + "px"; canvas.style.height = M + dRows * S + 4 + "px";
+    const wc = dCols + (hx() ? 0.5 : 0);
+    S = Math.max(10, Math.min(26, Math.floor((Math.min(card.clientWidth - 280, 760) - M) / wc)));
+    const cw = Math.ceil(M + wc * S + 4), ch = Math.ceil(M + ((dRows - 1) * rowK() + 1) * S + 4);
+    canvas.width = cw * dpr; canvas.height = ch * dpr;
+    canvas.style.width = cw + "px"; canvas.style.height = ch + "px";
   }
 
   // Draw the pattern at (x0, y0) with cell size s. melt=true: beads fused together after ironing.
@@ -298,13 +307,20 @@ function render(card, m) {
     const g = st.grid;
     const has = (i, j) => i >= 0 && j >= 0 && i < g.length && j < g[0].length && g[i][j] >= 0;
     for (let i = 0; i < g.length; i++) for (let j = 0; j < g[0].length; j++) {
-      const x = x0 + j * s, y = y0 + i * s, k = g[i][j];
+      const x = x0 + (j + shOf(i)) * s, y = y0 + i * rowK() * s, k = g[i][j];
       c.beginPath();
       if (k < 0) { if (pegs) { c.fillStyle = "#d4d4d4"; c.arc(x + s / 2, y + s / 2, 2, 0, 7); c.fill(); } continue; }
       if (!melt) {
         c.fillStyle = st.pal[k]; c.strokeStyle = "#555"; c.lineWidth = 1;
         c.arc(x + s / 2, y + s / 2, s / 2 - 1, 0, 7); c.fill(); c.stroke();
         c.beginPath(); c.fillStyle = lighten(st.pal[k]); c.arc(x + s / 2, y + s / 2, s * 0.14, 0, 7); c.fill();
+        continue;
+      }
+      if (hx()) {  // Melted on offset rows: every bead becomes a hexagon that tiles with its neighbors
+        const r = s / Math.sqrt(3) + 0.5;
+        for (let a = 0; a < 6; a++) { const t = Math.PI / 2 + a * Math.PI / 3; c[a ? "lineTo" : "moveTo"](x + s / 2 + r * Math.cos(t), y + s / 2 + r * Math.sin(t)); }
+        c.closePath(); c.fillStyle = st.pal[k]; c.fill();
+        c.beginPath(); c.fillStyle = "rgba(0,0,0,.38)"; c.arc(x + s / 2, y + s / 2, s * 0.09, 0, 7); c.fill();
         continue;
       }
       // Melted: the bead grows to fill its cell; corners next to a neighbor become square, the hole shrinks.
@@ -323,24 +339,25 @@ function render(card, m) {
     ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
     for (let j = 0; j < cols; j++) if (j === 0 || (j + 1) % 5 === 0) ctx.fillText(j + 1, M + j * S + S / 2, M - 8);
     ctx.textAlign = "right"; ctx.textBaseline = "middle";
-    for (let i = 0; i < rows; i++) if (i === 0 || (i + 1) % 5 === 0) ctx.fillText(i + 1, M - 6, M + i * S + S / 2);
+    for (let i = 0; i < rows; i++) if (i === 0 || (i + 1) % 5 === 0) ctx.fillText(i + 1, M - 6, M + (i * rowK() + 0.5) * S);
     if (st.board) {
       ctx.fillStyle = "#d4d4d4";
       for (let i = 0; i < dRows; i++) for (let j = 0; j < dCols; j++)
-        if (i >= rows || j >= cols) { ctx.beginPath(); ctx.arc(M + j * S + S / 2, M + i * S + S / 2, 2, 0, 7); ctx.fill(); }
+        if (i >= rows || j >= cols) { ctx.beginPath(); ctx.arc(M + (j + 0.5 + shOf(i)) * S, M + (i * rowK() + 0.5) * S, 2, 0, 7); ctx.fill(); }
     }
     paintGrid(ctx, M, M, S, melted, true);
     if (st.board) {
       ctx.strokeStyle = "#555"; ctx.lineWidth = 2; ctx.beginPath();
-      for (let t = 0; t <= dCols; t += st.board[0]) { ctx.moveTo(M + t * S, M - 2); ctx.lineTo(M + t * S, M + dRows * S + 1); }
-      for (let t = 0; t <= dRows; t += st.board[1]) { ctx.moveTo(M - 2, M + t * S); ctx.lineTo(M + dCols * S + 1, M + t * S); }
+      const gw = (dCols + (hx() ? 0.5 : 0)) * S, gh = ((dRows - 1) * rowK() + 1) * S;
+      for (let t = 0; t <= dCols; t += st.board[0]) { ctx.moveTo(M + t * S, M - 2); ctx.lineTo(M + t * S, M + gh + 1); }
+      for (let t = 0; t <= dRows; t += st.board[1]) { ctx.moveTo(M - 2, M + t * rowK() * S); ctx.lineTo(M + gw + 1, M + t * rowK() * S); }
       ctx.stroke();
     }
   }
   // PNG of the melted pattern (no coordinates, no empty pegs), rendered at a fixed large size.
   function meltedPng() {
     const s = 40, pad = 24, cv = document.createElement("canvas");
-    cv.width = st.grid[0].length * s + 2 * pad; cv.height = st.grid.length * s + 2 * pad;
+    cv.width = Math.ceil((st.grid[0].length + (hx() ? 0.5 : 0)) * s) + 2 * pad; cv.height = Math.ceil(((st.grid.length - 1) * rowK() + 1) * s) + 2 * pad;
     const c = cv.getContext("2d");
     c.fillStyle = "#fff"; c.fillRect(0, 0, cv.width, cv.height);
     paintGrid(c, pad, pad, s, true, false);
@@ -376,19 +393,30 @@ function render(card, m) {
       boardTxt = nx * ny === 1 ? ` · fits on 1 board ${bw}×${bh}` : ` · needs ${nx} × ${ny} = ${nx * ny} boards ${bw}×${bh}`;
     }
     const pitch = st.meta.map((l) => l.match(/^pitch_px\s*=\s*([\d.]+)/)).find(Boolean);
-    statsEl.textContent = `${cols} × ${rows} pegs · ${beads} beads · ${used} colors${pitch ? ` · grid spacing ${(+pitch[1]).toFixed(1)} px` : ""}${boardTxt}`;
+    statsEl.textContent = `${cols} × ${rows} pegs${hx() ? " (offset rows)" : ""} · ${beads} beads · ${used} colors${pitch ? ` · grid spacing ${(+pitch[1]).toFixed(1)} px` : ""}${boardTxt}`;
     card.querySelectorAll("[data-tool]").forEach((b) => b.classList.toggle("on", b.dataset.tool === tool));
     card.querySelector('[data-act="undo"]').disabled = !undo.length;
     card.querySelector('[data-act="redo"]').disabled = !redo.length;
     card.querySelector('[data-act="reset"]').disabled = !dirty;
     card.querySelector('[data-act="melt"]').classList.toggle("on", melted);
   }
-  const snap = () => JSON.stringify({ pal: st.pal, grid: st.grid });
-  const restore = (s) => { const o = JSON.parse(s); st.pal = o.pal; st.grid = o.grid; cur = Math.min(cur, st.pal.length - 1); };
+  const snap = () => JSON.stringify({ pal: st.pal, grid: st.grid, par: st.par });
+  const restore = (s) => { const o = JSON.parse(s); st.pal = o.pal; st.grid = o.grid; st.par = o.par; cur = Math.min(cur, st.pal.length - 1); };
   function checkpoint() { undo.push(snap()); if (undo.length > 100) undo.shift(); redo.length = 0; dirty = true; }
 
   function cellAt(e) {
     const r = canvas.getBoundingClientRect();
+    if (hx()) {  // nearest bead center
+      const xx = (e.clientX - r.left - M) / S, yy = (e.clientY - r.top - M) / S;
+      let best = null, bd = 0.75 ** 2;
+      for (let i = Math.round((yy - 0.5) / rowK()) - 1; i <= Math.round((yy - 0.5) / rowK()) + 1; i++) {
+        const j = Math.round(xx - 0.5 - shOf(i));
+        if (i < 0 || j < 0 || i >= rows || j >= cols) continue;
+        const d = (xx - (j + 0.5 + shOf(i))) ** 2 + (yy - (i * rowK() + 0.5)) ** 2;
+        if (d < bd) { bd = d; best = [i, j]; }
+      }
+      return best;
+    }
     const j = Math.floor((e.clientX - r.left - M) / S), i = Math.floor((e.clientY - r.top - M) / S);
     return i >= 0 && j >= 0 && i < rows && j < cols ? [i, j] : null;
   }
@@ -417,7 +445,7 @@ function render(card, m) {
     undo() { if (undo.length) { redo.push(snap()); restore(undo.pop()); dirty = true; refresh(); } },
     redo() { if (redo.length) { undo.push(snap()); restore(redo.pop()); dirty = true; refresh(); } },
     melt() { melted = !melted; refresh(); },
-    reset() { checkpoint(); restore(initial); dirty = JSON.stringify({ pal: st.pal, grid: st.grid }) !== initial; refresh(); },
+    reset() { checkpoint(); restore(initial); dirty = snap() !== initial; refresh(); },
     recolor() { ci.dataset.mode = "recolor"; ci.value = st.pal[cur]; ci.click(); },
     add() {
       if (st.pal.length >= SYMS.length) { alert("At most " + SYMS.length + " colors fit in the .irb format."); return; }
@@ -441,7 +469,7 @@ function render(card, m) {
     if (d < 0 && ((edge === "top" || edge === "bottom") ? hgt : w) <= 1) return;
     if (d > 0 && ((edge === "top" || edge === "bottom") ? hgt : w) >= 100) return;
     checkpoint();
-    if (edge === "top") d > 0 ? st.grid.unshift(blank()) : st.grid.shift();
+    if (edge === "top") { d > 0 ? st.grid.unshift(blank()) : st.grid.shift(); if (hx()) st.par = 1 - st.par; }
     else if (edge === "bottom") d > 0 ? st.grid.push(blank()) : st.grid.pop();
     else if (edge === "left") st.grid.forEach((r) => (d > 0 ? r.unshift(-1) : r.shift()));
     else st.grid.forEach((r) => (d > 0 ? r.push(-1) : r.pop()));
@@ -627,7 +655,7 @@ async function pump() {
   const { id, file } = queue.shift();
   const num = (el) => (el.value === "" ? null : Number(el.value));
   const bytes = await file.arrayBuffer();
-  worker.postMessage({ id, name: file.name, bytes, pitch: num($("pitch")), colors: num($("colors")), board: boardValue() }, [bytes]);
+  worker.postMessage({ id, name: file.name, bytes, pitch: num($("pitch")), colors: num($("colors")), board: boardValue(), offset: $("layout").value === "offset" }, [bytes]);
 }
 
 function deleteButton(card) {
