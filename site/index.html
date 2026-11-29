@@ -33,6 +33,9 @@
   .opts label span { white-space:nowrap; }
   .phead { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; font-size:.9rem; }
   label.inl { flex-direction:row; align-items:center; gap:4px; }
+  #zipopts { margin-top:12px; }
+  #zipopts label { margin-bottom:6px; }
+  #zipgo { margin-top:8px; }
   select { padding:6px 8px; font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
   input[type=number] { width:130px; padding:6px 8px; font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
   button, a.btn { display:inline-flex; align-items:center; gap:6px; padding:7px 14px; font:inherit; font-size:.9rem; color:var(--accent-fg); background:var(--accent); border:0; border-radius:6px; cursor:pointer; text-decoration:none; }
@@ -119,13 +122,13 @@
     <button type="button" id="zipbtn" class="ghost">Download all…</button>
     <button type="button" id="delall" class="ghost">Delete all</button>
     <div id="zipopts" hidden>
-      <label><input type="checkbox" value="preview" checked> Preview PNG</label>
-      <label><input type="checkbox" value="melted"> Melted PNG</label>
-      <label><input type="checkbox" value="irb" checked> .irb</label>
-      <label><input type="checkbox" value="colors"> Colors CSV</label>
-      <label><input type="checkbox" value="grid"> Grid CSV</label>
-      <label><input type="checkbox" value="pdf5"> PDF Midi (5 mm, true size)</label>
-      <label><input type="checkbox" value="pdf25"> PDF Mini (2.5 mm, true size)</label>
+      <label class="inl"><input type="checkbox" value="preview" checked> Preview PNG</label>
+      <label class="inl"><input type="checkbox" value="melted"> Melted PNG</label>
+      <label class="inl"><input type="checkbox" value="irb" checked> .irb</label>
+      <label class="inl"><input type="checkbox" value="colors"> Colors CSV</label>
+      <label class="inl"><input type="checkbox" value="grid"> Grid CSV</label>
+      <label class="inl"><input type="checkbox" value="pdf5"> PDF Midi (5 mm, true size)</label>
+      <label class="inl"><input type="checkbox" value="pdf25"> PDF Mini (2.5 mm, true size)</label>
       <button type="button" id="zipgo">Download ZIP</button>
     </div>
   </div>
