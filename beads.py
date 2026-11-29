@@ -154,16 +154,18 @@ def _measure(rgb, grid, hexagonal):
     h, w = rgb.shape[:2]
     p = px if hexagonal else min(px, py)
     _, sample, _ = _sampling(p)
-    ys = np.arange(oy, h, py)
-    xs = np.arange(ox, w, px)[None, :] + np.where(np.arange(len(ys)) % 2 == par, px / 2 if hexagonal else 0, 0)[:, None]
+    # One cell before the first one: a bead cut by the image edge has its center outside of it.
+    ys = np.arange(oy - py, h, py)
+    xs = np.arange(ox - px, w, px)[None, :] + np.where((np.arange(len(ys)) + 1) % 2 == par, px / 2 if hexagonal else 0, 0)[:, None]
     colors = np.zeros((len(ys), xs.shape[1], 3))
     valid = np.zeros((len(ys), xs.shape[1]), bool)
     spread = []
     for i, y in enumerate(ys):
         for j, x in enumerate(xs[i]):
-            if not (p * 0.35 <= y < h - p * 0.35 - 1 and p * 0.35 <= x < w - p * 0.35 - 1):
-                continue  # cell is not fully inside the image
-            pts = np.rint(sample + (y, x)).astype(int)
+            if not (-p * 0.2 <= y < h + p * 0.2 - 1 and -p * 0.2 <= x < w + p * 0.2 - 1):
+                continue  # the center of the cell must be (almost) inside the image
+            # beads cut off by the image edge are still read (points outside are clamped to the edge)
+            pts = np.clip(np.rint(sample + (y, x)).astype(int), 0, (h - 1, w - 1))
             vals = rgb[pts[:, 0], pts[:, 1]]
             colors[i, j] = np.median(vals, 0)
             valid[i, j] = True
@@ -233,6 +235,7 @@ def analyze_rgb(rgb, bg, angle, pitch=None, max_colors=None, hexagonal=False, gr
     p = px if hexagonal else min(px, py)
     dirs, _, radii = _sampling(p)
     xs, ys, colors, valid, _ = _measure(rgb, grid, hexagonal)
+    par = (par + 1) % 2  # _measure starts one cell early: row parity in terms of the rows below
 
     rows, cols = xs.shape
     beads = valid.copy()
