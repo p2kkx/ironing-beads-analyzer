@@ -81,7 +81,7 @@
   <p class="lead">Drop an image of an ironing-bead template or a photo of finished beads. You get the pattern, color counts and board size, right in your browser. Nothing is uploaded.</p>
 
   <div class="card">
-    <div id="drop" tabindex="0">Drop images here or paste with Ctrl+V<br><button type="button" id="pick">Choose files…</button><p id="pastemsg"></p></div>
+    <div id="drop" tabindex="0">Drop images here or paste with Ctrl+V<br><button type="button" id="pick">Choose files…</button><p id="pastemsg" style="user-select:text"></p></div>
     <div id="pastebox" contenteditable="true" aria-hidden="true"></div>
     <input id="file" type="file" accept="image/*" multiple hidden>
     <div class="opts">
@@ -633,12 +633,14 @@ document.addEventListener("paste", (e) => {
   // Fallback: Firefox may insert the image as an <img> into the editable box instead.
   const types = [...e.clipboardData.types].join(", ") || "nothing";
   // Firefox may hide the data from the event altogether; the async clipboard API can still see it.
+  let apiInfo = navigator.clipboard?.read ? "" : " [no clipboard API]";
   const viaApi = navigator.clipboard?.read?.().then(async (items) => {
+    apiInfo = ` [API types: ${items.map((it) => it.types.join("|")).join(", ") || "none"}]`;
     for (const it of items) { const t = it.types.find((x) => x.startsWith("image/")); if (t) return [await it.getType(t)]; }
-  }).catch(() => null);
+  }).catch((err) => { apiInfo = ` [API error: ${err.name}: ${err.message}]`; return null; });
   setTimeout(async () => {
     const box = $("pastebox"), img = box.querySelector("img");
-    try { const blobs = await viaApi; if (blobs) pasted(blobs); else if (img) pasted([await (await fetch(img.src)).blob()]); else $("pastemsg").textContent = `No image found in the clipboard (it contains: ${types}).`; }
+    try { const blobs = await viaApi; if (blobs) pasted(blobs); else if (img) pasted([await (await fetch(img.src)).blob()]); else $("pastemsg").textContent = `No image found in the clipboard (it contains: ${types})${apiInfo}.`; }
     catch (err) { $("pastemsg").textContent = "Could not read the pasted image: " + err.message; }
     box.innerHTML = "";
   });
