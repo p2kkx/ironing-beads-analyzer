@@ -620,7 +620,7 @@ drop.ondragleave = () => drop.classList.remove("over");
 drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); add(e.dataTransfer.files); };
 // Ctrl+V anywhere: add images from the clipboard (pasted screenshots are all named "image.png").
 document.addEventListener("paste", (e) => {
-  const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+  const imgs = [...e.clipboardData.items].filter((i) => i.type.startsWith("image/")).map((i) => i.getAsFile()).filter(Boolean);
   if (!imgs.length) return;
   e.preventDefault();
   add(imgs.map((f, i) => new File([f], `pasted-${new Date().toISOString().slice(11, 19).replace(/:/g, "")}${i ? "-" + i : ""}.png`, { type: f.type })));
