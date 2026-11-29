@@ -631,16 +631,13 @@ document.addEventListener("paste", (e) => {
   const imgs = [...e.clipboardData.items].filter((i) => i.type.startsWith("image/")).map((i) => i.getAsFile()).filter(Boolean);
   if (imgs.length) { e.preventDefault(); return pasted(imgs); }
   // Fallback: Firefox may insert the image as an <img> into the editable box instead.
-  const types = [...e.clipboardData.types].join(", ") || "nothing";
   // Firefox may hide the data from the event altogether; the async clipboard API can still see it.
-  let apiInfo = navigator.clipboard?.read ? "" : " [no clipboard API]";
   const viaApi = navigator.clipboard?.read?.().then(async (items) => {
-    apiInfo = ` [API types: ${items.map((it) => it.types.join("|")).join(", ") || "none"}]`;
     for (const it of items) { const t = it.types.find((x) => x.startsWith("image/")); if (t) return [await it.getType(t)]; }
-  }).catch((err) => { apiInfo = ` [API error: ${err.name}: ${err.message}]`; return null; });
+  }).catch(() => null);
   setTimeout(async () => {
     const box = $("pastebox"), img = box.querySelector("img");
-    try { const blobs = await viaApi; if (blobs) pasted(blobs); else if (img) pasted([await (await fetch(img.src)).blob()]); else $("pastemsg").textContent = `No image found in the clipboard (it contains: ${types})${apiInfo}.`; }
+    try { const blobs = await viaApi; if (blobs) pasted(blobs); else if (img) pasted([await (await fetch(img.src)).blob()]); else $("pastemsg").textContent = "No image found in the clipboard."; }
     catch (err) { $("pastemsg").textContent = "Could not read the pasted image: " + err.message; }
     box.innerHTML = "";
   });
