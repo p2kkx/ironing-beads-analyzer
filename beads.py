@@ -365,7 +365,7 @@ def _font(size, bold=False):
     return ImageFont.load_default(size=size)
 
 
-def render_preview(path, title, labels, pal, order, counts, board=None):
+def render_preview(path, title, labels, pal, order, counts, board=None, pitch=None):
     """Preview image: pattern on the left, legend (colors, counts, size) on the right.
 
     With a board size, the motif is placed in the top-left corner of the needed boards
@@ -373,6 +373,8 @@ def render_preview(path, title, labels, pal, order, counts, board=None):
     from PIL import ImageDraw
     rows, cols = labels.shape
     info = board_info(cols, rows, board)
+    if pitch:
+        info = info + [f"Grid spacing: {float(pitch):.1f} px"]
     board = norm_board(board)
     if board:
         bw, bh = board
@@ -510,7 +512,7 @@ def process(img, out_dir, pitch=None, max_colors=None, board=None):
         "generator": "beads.py",
     })
     f4 = out_dir / f"{Path(img).stem}_preview.png"
-    render_preview(f4, Path(img).stem, labels, pal, order, counts, board)
+    render_preview(f4, Path(img).stem, labels, pal, order, counts, board, px)
     summary = [f"{img}: grid {labels.shape[1]}x{labels.shape[0]} (spacing {px:.1f}px), "
                f"rotation {angle:.1f}°, {sum(counts.values())} beads, {len(order)} colors"]
     summary += [f"  {hexes[k]}  {color_name(pal[k]):12s} {counts[k]:5d}" for k in order]
@@ -539,7 +541,7 @@ def export_irb(irb_path, out_dir, board=None):
     f3 = out_dir / f"{stem}.irb"
     write_irb(f3, labels, pal, order, counts, meta)
     f4 = out_dir / f"{stem}_preview.png"
-    render_preview(f4, meta.get("title", stem), labels, pal, order, counts, board)
+    render_preview(f4, meta.get("title", stem), labels, pal, order, counts, board, meta.get("pitch_px"))
     return {"irb": f3, "colors": f1, "grid": f2, "preview": f4}
 
 
