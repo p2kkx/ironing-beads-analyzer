@@ -25,6 +25,11 @@
   .pair { display:flex; flex-wrap:wrap; gap:16px; }
   .pane { flex:1 1 300px; min-width:0; }
   .pane canvas { display:block; max-width:100%; height:auto; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  .pane.res { position:relative; }
+  .pane.res.loading canvas { opacity:.45; }
+  .pane.res.loading::after { content:""; position:absolute; left:50%; top:50%; width:30px; height:30px; margin:-15px 0 0 -15px; border:3px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:spin .8s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .opts label span { white-space:nowrap; }
   .phead { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; font-size:.9rem; }
   label.inl { flex-direction:row; align-items:center; gap:4px; }
   select { padding:6px 8px; font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
@@ -115,6 +120,8 @@
       <label><input type="checkbox" value="irb" checked> .irb</label>
       <label><input type="checkbox" value="colors"> Colors CSV</label>
       <label><input type="checkbox" value="grid"> Grid CSV</label>
+      <label><input type="checkbox" value="pdf5"> PDF Midi (5 mm, true size)</label>
+      <label><input type="checkbox" value="pdf25"> PDF Mini (2.5 mm, true size)</label>
       <button type="button" id="zipgo">Download ZIP</button>
     </div>
   </div>
@@ -160,7 +167,7 @@ worker.onmessage = (e) => {
     const o = originals[m.id];
     busy = false; pump();
     if (!o || !o.setupDraw || m.seq !== o.seq) return;
-    if (m.error) $("status").textContent = "Preview failed: " + m.error; else o.setupDraw(m.data);
+    if (m.error) { $("status").textContent = "Preview failed: " + m.error; o.setupDraw(null); } else o.setupDraw(m.data);
     return;
   }
   if (m.type === "grid") {
@@ -216,9 +223,9 @@ const ICONS = {
   close: '<path d="M18 6L6 18M6 6l12 12"/>',
 };
 const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
-const TYPES = { irb: "text/plain", colors: "text/csv", grid: "text/csv", preview: "image/png" };
-const LABELS = { preview: "Download PNG", irb: "Download .irb", colors: "Colors CSV", grid: "Grid CSV" };
-const DL_ICONS = { preview: "image", irb: "file", colors: "table", grid: "table" };
+const TYPES = { irb: "text/plain", colors: "text/csv", grid: "text/csv", preview: "image/png", pdf5: "application/pdf", pdf25: "application/pdf" };
+const LABELS = { preview: "Download PNG", irb: "Download .irb", colors: "Colors CSV", grid: "Grid CSV", pdf5: "PDF Midi 5 mm", pdf25: "PDF Mini 2.5 mm" };
+const DL_ICONS = { preview: "image", irb: "file", colors: "table", grid: "table", pdf5: "file", pdf25: "file" };
 
 function parseIrb(text) {
   const meta = [], pal = [], grid = [];
@@ -537,6 +544,19 @@ function render(card, m) {
     exported = { key, files: f };
     return f;
   }
+  // True-size PDF (one bead = mm) to lay behind a transparent pegboard; rendered by beads.py on demand.
+  const pdfs = {};
+  async function ensurePdf(mm) {
+    const irb = dirty ? serializeIrb(st) : new TextDecoder().decode(files.irb.bytes), key = irb + "|" + JSON.stringify(st.board);
+    if (pdfs[mm]?.key === key) return pdfs[mm].file;
+    const reqId = "e" + nextReq++;
+    const f = await new Promise((res, rej) => {
+      pending.set(reqId, { res, rej });
+      worker.postMessage({ type: "pdf", reqId, name: irbName, irb, board: st.board, mm });
+    });
+    pdfs[mm] = { key, file: f.pdf };
+    return f.pdf;
+  }
   const dl = card.querySelector(".dl");
   const addDownload = (k) => {
     const b = document.createElement("button");
@@ -546,7 +566,7 @@ function render(card, m) {
     b.onclick = async () => {
       b.disabled = true;
       try {
-        const f = (await ensureFiles())[k];
+        const f = (await api.files([k]))[0];
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([f.bytes], { type: TYPES[k] }));
         a.download = f.name; a.click();
@@ -570,7 +590,7 @@ function render(card, m) {
     mb.disabled = false;
   };
   dl.append(mb);
-  for (const k of ["irb", "colors", "grid"]) addDownload(k);
+  for (const k of ["irb", "colors", "grid", "pdf5", "pdf25"]) addDownload(k);
   const ob = document.createElement("button");
   ob.className = "orig"; ob.innerHTML = icon("eye") + "View original";
   ob.onclick = () => openModal(orig);
@@ -590,7 +610,8 @@ function render(card, m) {
     async files(kinds) {
       const f = await ensureFiles(), out = [];
       for (const k of kinds) {
-        if (k === "melted") out.push({ name: irbName.replace(/\.irb$/, "") + "_melted.png", bytes: new Uint8Array(await (await meltedPng()).arrayBuffer()) });
+        if (k === "pdf5" || k === "pdf25") out.push(await ensurePdf(k === "pdf5" ? 5 : 2.5));
+        else if (k === "melted") out.push({ name: irbName.replace(/\.irb$/, "") + "_melted.png", bytes: new Uint8Array(await (await meltedPng()).arrayBuffer()) });
         else out.push({ name: f[k].name, bytes: f[k].bytes });
       }
       return out;
@@ -705,17 +726,16 @@ function showSetup(card, id) {
   card.innerHTML = `<h2></h2>
     <div class="pair">
       <div class="pane"><div class="phead"><b>Original</b><label class="inl"><input type="checkbox" data-show> Grid</label></div><canvas data-orig></canvas></div>
-      <div class="pane"><div class="phead"><b>Pattern</b><span class="hint" data-info></span></div><canvas data-res></canvas></div>
+      <div class="pane res"><div class="phead"><b>Pattern</b><span class="hint" data-info></span></div><canvas data-res></canvas></div>
     </div>
     <div class="opts">
       <label>Grid layout<select data-k="layout"><option value="square">Square</option><option value="hexagonal">Hexagonal</option></select></label>
-      <label>Spacing: <b data-v="px"></b> px<input type="range" data-k="px" step="0.05"></label>
-      <label>Horizontal position: <b data-v="ox"></b><input type="range" data-k="ox" step="0.1"></label>
-      <label>Vertical position: <b data-v="oy"></b><input type="range" data-k="oy" step="0.1"></label>
-      <label>Max colors<input type="number" min="1" placeholder="auto" data-k="colors"></label>
+      <label><span>Spacing: <b data-v="px"></b> px</span><input type="range" data-k="px" step="0.05"></label>
+      <label><span>Horizontal position: <b data-v="ox"></b></span><input type="range" data-k="ox" step="0.1"></label>
+      <label><span>Vertical position: <b data-v="oy"></b></span><input type="range" data-k="oy" step="0.1"></label>
+      <label><span>Max colors: <b data-v="colors"></b></span><input type="range" min="0" max="30" step="1" data-k="colors"></label>
       <label>Board width, pegs<input type="number" min="1" placeholder="auto" data-k="bw"></label>
       <label>Board height, pegs<input type="number" min="1" placeholder="auto" data-k="bh"></label>
-      <button type="button" class="tool" data-swap hidden>Swap shifted rows</button>
     </div>
     <div class="dl"><button type="button" data-go>Edit pattern</button></div>`;
   card.querySelector("h2").textContent = o.name;
@@ -730,15 +750,14 @@ function showSetup(card, id) {
     octx.drawImage(P.img, 0, 0, oc.width, oc.height);
     if (!cfg.show || g.px * sc < 3) return;
     octx.strokeStyle = "rgba(255,0,110,.7)"; octx.lineWidth = 1; octx.beginPath();
-    if (!hex()) {
-      for (let x = g.ox - g.px / 2; x < P.w; x += g.px) { octx.moveTo(x * sc, 0); octx.lineTo(x * sc, oc.height); }
-      for (let y = g.oy - g.py / 2; y < P.h; y += g.py) { octx.moveTo(0, y * sc); octx.lineTo(oc.width, y * sc); }
-    } else {  // hexagon outlines, rows offset by half a bead
-      const r = g.px / Math.sqrt(3);
+    const seg = (x1, y1, x2, y2) => { octx.moveTo(x1 * sc, y1 * sc); octx.lineTo(x2 * sc, y2 * sc); };
+    if (!hex()) {  // lines through the bead centers
+      for (let x = g.ox; x < P.w; x += g.px) seg(x, 0, x, P.h);
+      for (let y = g.oy; y < P.h; y += g.py) seg(0, y, P.w, y);
+    } else {  // every center linked to its right and its two lower neighbors
       for (let i = 0; g.oy + i * g.py < P.h + g.py; i++) for (let j = -1; g.ox + j * g.px < P.w + g.px; j++) {
         const cx = g.ox + j * g.px + (i % 2 === g.par ? g.px / 2 : 0), cy = g.oy + i * g.py;
-        for (let a = 0; a < 6; a++) { const t = Math.PI / 2 + a * Math.PI / 3; octx[a ? "lineTo" : "moveTo"]((cx + r * Math.cos(t)) * sc, (cy + r * Math.sin(t)) * sc); }
-        octx.closePath();
+        seg(cx, cy, cx + g.px, cy); seg(cx, cy, cx - g.px / 2, cy + g.py); seg(cx, cy, cx + g.px / 2, cy + g.py);
       }
     }
     octx.stroke();
@@ -772,11 +791,13 @@ function showSetup(card, id) {
     const nb = b ? Math.ceil(cols / b[0]) * Math.ceil(rows / b[1]) : 0;
     card.querySelector("[data-info]").textContent = `${cols} × ${rows} pegs · ${beads} beads · ${used.size} colors${b ? ` · ${nb} board${nb > 1 ? "s" : ""} ${b[0]}×${b[1]}` : ""}`;
   }
-  o.setupDraw = (data) => { o.lastData = data; drawResult(); };
+  const resPane = card.querySelector(".pane.res");
+  o.setupDraw = (data) => { resPane.classList.remove("loading"); if (data) { o.lastData = data; drawResult(); } };
 
   let timer = null;
   const schedule = () => {  // live update: the latest settings win, older queued previews are dropped
     clearTimeout(timer);
+    resPane.classList.add("loading");
     timer = setTimeout(() => {
       for (let i = queue.length - 1; i >= 0; i--) if (queue[i].kind === "preview" && queue[i].id === id) queue.splice(i, 1);
       o.seq = ++seqCounter;
@@ -789,7 +810,6 @@ function showSetup(card, id) {
     q("px").min = 4; q("px").max = Math.max(o.px0 * 1.6, Math.min(P.w, P.h) / 3);
     q("ox").max = g.px; q("oy").max = g.py;
     for (const k of ["px", "ox", "oy"]) { q(k).value = g[k]; v(k).textContent = (+g[k]).toFixed(1); }
-    card.querySelector("[data-swap]").hidden = !hex();
     card.querySelector("[data-show]").checked = cfg.show;
     drawOrig();
     if (recompute) schedule();
@@ -797,10 +817,10 @@ function showSetup(card, id) {
   q("px").oninput = () => { g.px = +q("px").value; g.py = hex() ? g.px * ROWK : g.px * o.ratio; g.ox = mod(g.ox, g.px); g.oy = mod(g.oy, g.py); sync(); };
   q("ox").oninput = () => { g.ox = +q("ox").value; sync(); };
   q("oy").oninput = () => { g.oy = +q("oy").value; sync(); };
-  card.querySelector("[data-swap]").onclick = () => { g.par = 1 - g.par; sync(); };
   card.querySelector("[data-show]").onchange = (e) => { cfg.show = e.target.checked; drawOrig(); };
-  q("colors").value = cfg.colors ?? ""; q("bw").value = cfg.bw ?? ""; q("bh").value = cfg.bh ?? "";
-  q("colors").oninput = () => { cfg.colors = num(q("colors")); schedule(); };
+  const showColors = () => { v("colors").textContent = cfg.colors ?? "auto"; };
+  q("colors").value = cfg.colors ?? 0; showColors(); q("bw").value = cfg.bw ?? ""; q("bh").value = cfg.bh ?? "";
+  q("colors").oninput = () => { cfg.colors = +q("colors").value || null; showColors(); schedule(); };
   q("bw").oninput = () => { cfg.bw = num(q("bw")); drawResult(); };
   q("bh").oninput = () => { cfg.bh = num(q("bh")); drawResult(); };
   let drag = null;

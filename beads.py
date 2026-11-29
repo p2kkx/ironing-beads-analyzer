@@ -555,6 +555,79 @@ def render_preview(path, title, labels, pal, order, counts, board=None, pitch=No
     im.save(path)
 
 
+def render_pdf(path, labels, pal, bead_mm=5.0, board=None, shifted=None):
+    """PDF in true size (one bead = bead_mm), to lay behind a transparent pegboard.
+
+    The motif starts in the top-left corner like on the board; with a board size the page covers
+    whole boards. Lossless: palette image at 254 dpi (10 px per mm)."""
+    from PIL import ImageDraw
+    rows, cols = labels.shape
+    board = norm_board(board)
+    if board:
+        cols, rows = -(-cols // board[0]) * board[0], -(-rows // board[1]) * board[1]
+    B = max(8, round(bead_mm * 10))                 # bead pitch in pixels
+    R = ROW if shifted else 1
+    par = ("odd", "even").index(shifted) if shifted else None
+    W, H = int((cols + (0.5 if shifted else 0)) * B), int(((rows - 1) * R + 1) * B)
+    used = sorted({int(k) for k in np.unique(labels) if k >= 0})
+    idx = {k: n + 2 for n, k in enumerate(used)}    # palette index 0 = paper, 1 = outline
+    flat = [255, 255, 255, 90, 90, 90]
+    for k in used:
+        flat += [int(v) for v in pal[k]]
+    im = Image.new("P", (W, H), 0)
+    im.putpalette(flat + [0] * (768 - len(flat)))
+    d = ImageDraw.Draw(im)
+    r = B * 0.46
+    for i in range(labels.shape[0]):
+        for j in range(labels.shape[1]):
+            if labels[i, j] < 0:
+                continue
+            x = (j + 0.5 + (0.5 if par is not None and i % 2 == par else 0)) * B
+            y = (i * R + 0.5) * B
+            d.ellipse([x - r, y - r, x + r, y + r], fill=idx[int(labels[i, j])], outline=1)
+            h = B * 0.1                              # the hole
+            d.ellipse([x - h, y - h, x + h, y + h], fill=0)
+    _write_pdf(path, im, flat, 254.0)
+
+
+def _write_pdf(path, im, palette, dpi):
+    """One-page PDF with a palette image, Flate-compressed (Pillow's PDF writer would hex-encode it)."""
+    import zlib
+    wpt, hpt = im.width / dpi * 72, im.height / dpi * 72
+    n = len(palette) // 3
+    data = zlib.compress(im.tobytes(), 9)
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {wpt:.4f} {hpt:.4f}] /Contents 4 0 R "
+        f"/Resources << /XObject << /Im0 5 0 R >> >> >>".encode(),
+    ]
+    page = f"q {wpt:.4f} 0 0 {hpt:.4f} 0 0 cm /Im0 Do Q".encode()
+    objs.append(b"<< /Length %d >>\nstream\n" % len(page) + page + b"\nendstream")
+    pal = bytes(palette).hex()
+    objs.append(f"<< /Type /XObject /Subtype /Image /Width {im.width} /Height {im.height} "
+                f"/ColorSpace [/Indexed /DeviceRGB {n - 1} <{pal}>] /BitsPerComponent 8 "
+                f"/Filter /FlateDecode /Length {len(data)} >>\nstream\n".encode() + data + b"\nendstream")
+    out, offs = bytearray(b"%PDF-1.4\n"), []
+    for i, o in enumerate(objs, 1):
+        offs.append(len(out))
+        out += f"{i} 0 obj\n".encode() + o + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offs)
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    Path(path).write_bytes(bytes(out))
+
+
+def export_pdf(irb_path, out_path, bead_mm=5.0, board=None):
+    """True-size PDF of an .irb file (see render_pdf)."""
+    meta, palette, grid = read_irb(irb_path)
+    idx = {sym: i for i, sym in enumerate(palette)}
+    labels = np.array([[idx.get(c, -1) for c in row] for row in grid])
+    pal = [np.array([int(hx[i:i + 2], 16) for i in (1, 3, 5)], float) for hx, _, _ in palette.values()]
+    render_pdf(out_path, labels, pal, bead_mm, board, meta_shifted(meta))
+
+
 def open_viewer(paths):
     """Open images in the system's default image viewer."""
     import os

@@ -72,6 +72,26 @@ json.dumps(beads.grid_preview(a["path"], a["png"], a["pitch"], a["hexagonal"]))
   }
 }
 
+// True-size PDF of an .irb text (one bead = mm millimeters).
+async function doPdf({ reqId, name, irb, board, mm }) {
+  try {
+    ready = ready || init();
+    const py = await ready;
+    py.FS.mkdirTree(`/work/${reqId}/in`);
+    py.FS.mkdirTree(`/work/${reqId}/out`);
+    const out = `/work/${reqId}/out/${name.replace(/\.irb$/, "")}_${mm === 5 ? "midi" : "mini"}.pdf`;
+    py.FS.writeFile(`/work/${reqId}/in/${name}`, irb);
+    py.globals.set("args", py.toPy({ path: `/work/${reqId}/in/${name}`, out, board, mm }));
+    py.runPython(`
+a = args.to_py() if hasattr(args, "to_py") else args
+beads.export_pdf(a["path"], a["out"], a["mm"], a["board"])
+`);
+    postMessage({ type: "exported", reqId, files: { pdf: { name: out.split("/").pop(), bytes: py.FS.readFile(out) } } });
+  } catch (err) {
+    postMessage({ type: "export-error", reqId, message: String(err.message || err).split("\n").filter(Boolean).pop() });
+  }
+}
+
 // Live preview: quick analysis of the prepared image with the current grid settings.
 async function doPreview({ id, seq, grid, hexagonal, colors }) {
   try {
@@ -92,6 +112,7 @@ json.dumps(beads.preview_cells(a["png"], a["grid"], a["hexagonal"], a["colors"])
 onmessage = async (e) => {
   if (e.data.type === "export") return doExport(e.data);
   if (e.data.type === "preview") return doPreview(e.data);
+  if (e.data.type === "pdf") return doPdf(e.data);
   if (e.data.type === "grid") return doGrid(e.data);
   const { id, name, bytes, pitch, colors, board, hexagonal, grid } = e.data;
   try {
