@@ -352,7 +352,8 @@ function render(card, m) {
       const [bw, bh] = st.board, nx = Math.ceil(cols / bw), ny = Math.ceil(rows / bh);
       boardTxt = nx * ny === 1 ? ` · fits on 1 board ${bw}×${bh}` : ` · needs ${nx} × ${ny} = ${nx * ny} boards ${bw}×${bh}`;
     }
-    statsEl.textContent = `${cols} × ${rows} pegs · ${beads} beads · ${used} colors${boardTxt}`;
+    const pitch = st.meta.map((l) => l.match(/^pitch_px\s*=\s*([\d.]+)/)).find(Boolean);
+    statsEl.textContent = `${cols} × ${rows} pegs · ${beads} beads · ${used} colors${pitch ? ` · grid spacing ${(+pitch[1]).toFixed(1)} px` : ""}${boardTxt}`;
     card.querySelectorAll("[data-tool]").forEach((b) => b.classList.toggle("on", b.dataset.tool === tool));
     card.querySelector('[data-act="undo"]').disabled = !undo.length;
     card.querySelector('[data-act="redo"]').disabled = !redo.length;
