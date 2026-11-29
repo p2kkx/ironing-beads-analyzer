@@ -632,9 +632,13 @@ document.addEventListener("paste", (e) => {
   if (imgs.length) { e.preventDefault(); return pasted(imgs); }
   // Fallback: Firefox may insert the image as an <img> into the editable box instead.
   const types = [...e.clipboardData.types].join(", ") || "nothing";
+  // Firefox may hide the data from the event altogether; the async clipboard API can still see it.
+  const viaApi = navigator.clipboard?.read?.().then(async (items) => {
+    for (const it of items) { const t = it.types.find((x) => x.startsWith("image/")); if (t) return [await it.getType(t)]; }
+  }).catch(() => null);
   setTimeout(async () => {
     const box = $("pastebox"), img = box.querySelector("img");
-    try { if (img) pasted([await (await fetch(img.src)).blob()]); else $("pastemsg").textContent = `No image found in the clipboard (it contains: ${types}).`; }
+    try { const blobs = await viaApi; if (blobs) pasted(blobs); else if (img) pasted([await (await fetch(img.src)).blob()]); else $("pastemsg").textContent = `No image found in the clipboard (it contains: ${types}).`; }
     catch (err) { $("pastemsg").textContent = "Could not read the pasted image: " + err.message; }
     box.innerHTML = "";
   });
