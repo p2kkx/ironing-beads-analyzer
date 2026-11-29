@@ -333,7 +333,7 @@ function buildCard(card, id) {
     const b = st.board;  // with a board size the view is padded to whole boards
     dRows = b ? Math.ceil(rows / b[1]) * b[1] : rows; dCols = b ? Math.ceil(cols / b[0]) * b[0] : cols;
     const wc = dCols + (hx() ? 0.5 : 0);
-    S = Math.max(8, Math.min(26, Math.floor(((canvas.closest(".pane").clientWidth || 440) - M - 6) / wc)));
+    S = Math.max(8, Math.floor(((canvas.closest(".pane").clientWidth || 440) - M - 6) / wc));
     const cw = Math.ceil(M + wc * S + 4), ch = Math.ceil(M + ((dRows - 1) * rowK() + 1) * S + 4);
     canvas.width = cw * dpr; canvas.height = ch * dpr;
     canvas.style.width = cw + "px"; canvas.style.height = ch + "px";
@@ -670,7 +670,7 @@ function buildCard(card, id) {
   const oc = card.querySelector("[data-orig]"), octx = oc.getContext("2d"), resPane = card.querySelector(".pane.res");
   const hexMode = () => o.hexagonal, q = (k) => card.querySelector(`[data-k="${k}"]`), nv = (k) => card.querySelector(`[data-n="${k}"]`);
   const mod = (a, n) => ((a % n) + n) % n, num = (el) => (el.value === "" ? null : Math.max(1, Math.floor(Number(el.value))));
-  const sc = Math.min(1, (oc.closest(".pane").clientWidth || 440) / P.w);
+  const sc = (oc.closest(".pane").clientWidth || 440) / P.w;
   oc.width = Math.round(P.w * sc); oc.height = Math.round(P.h * sc);
   const boardOf = () => (cfg.bw || cfg.bh ? [cfg.bw || cfg.bh, cfg.bh || cfg.bw] : null);
 
