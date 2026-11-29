@@ -275,7 +275,7 @@ function buildCard(card, id) {
   let analysisSnap = "", groupOpen = false;  // groupOpen: a re-analysis already has its undo step
   const hx = () => st.par != null, rowK = () => (hx() ? ROWK : 1), shOf = (i) => (hx() && i % 2 === st.par ? 0.5 : 0);
   let rows = 0, cols = 0, dRows = 0, dCols = 0, S = 22;
-  let tool = "paint", cur = 0, painting = false, last = null, melted = false;
+  let tool = "paint", cur = 0, painting = false, last = null, melted = true;
   const undo = [], redo = [];
 
   card.innerHTML = `
