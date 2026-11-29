@@ -111,7 +111,7 @@
     <div id="pastebox" contenteditable="true" aria-hidden="true"></div>
     <input id="file" type="file" accept="image/*" multiple hidden>
     <div style="text-align:right;margin-top:8px"><button type="button" id="help" class="ghost">Help</button></div>
-    <p id="helptext" hidden style="margin:8px 0 0;font-size:.85rem;color:var(--muted)">Every image is shown twice: the original with the grid on the left, the finished bead pattern on the right. Change the settings and the pattern updates live.<br>Each cell of the grid should sit on one bead. Drag the original to move the grid. “Hexagonal” is for boards whose rows are offset by half a bead.<br>Photos usually need “Max colors” (e.g. 5). With a board size the pattern is placed in the board’s top-left corner and you see how many boards it needs.<br>Shortcuts: P Paint, E Erase, I Pick, C Change color, A Add color, M Melt, Ctrl+Z Undo, Ctrl+Y Redo.<br>“Edit pattern” opens the editor with downloads for the result.</p>
+    <p id="helptext" hidden style="margin:8px 0 0;font-size:.85rem;color:var(--muted)">Every image is shown twice: the original with the grid on the left, the finished bead pattern on the right. Change the settings and the pattern updates live.<br>Each cell of the grid should sit on one bead. Drag the original to move the grid. “Hexagonal” is for boards whose rows are offset by half a bead.<br>Photos usually need “Max colors” (e.g. 5). With a board size the pattern is placed in the board’s top-left corner and you see how many boards it needs.<br>Shortcuts: P Paint, E Erase, I Pick, C Change color, A Add color, G Grid, M Melt, Ctrl+Z Undo, Ctrl+Y Redo.<br>“Edit pattern” opens the editor with downloads for the result.</p>
   </div>
 
   <div id="status"></div>
@@ -281,7 +281,7 @@ function buildCard(card, id) {
   card.innerHTML = `
     <h2></h2>
     <div class="pair">
-      <div class="pane"><div class="phead"><b>Original</b><label class="inl"><input type="checkbox" data-show> Grid</label></div><canvas data-orig></canvas></div>
+      <div class="pane"><div class="phead"><b>Original</b><label class="inl"><input type="checkbox" data-show> Grid (G)</label></div><canvas data-orig></canvas></div>
       <div class="pane res"><div class="phead"><b>Pattern</b><label class="inl" title="Simulate ironing: the beads melt together (M)"><input type="checkbox" data-act="melt"> Melt (M)</label></div><div class="board"><canvas data-pat></canvas></div></div>
     </div>
     <div class="opts">
@@ -664,6 +664,7 @@ function buildCard(card, id) {
       else if (k === "i") { tool = "pick"; refresh(); }
       else if (k === "c") acts.recolor();
       else if (k === "a") acts.add();
+      else if (k === "g") card.querySelector("[data-show]").click();
       else if (k === "m") acts.melt();
       else return false;
       return true;
