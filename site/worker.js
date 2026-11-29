@@ -10,7 +10,7 @@ async function init() {
   await py.loadPackage(["numpy", "pillow"]);
   status("Loading analyzer…");
   const [code, regular, bold] = await Promise.all([
-    fetch("beads.py").then((r) => r.text()),
+    fetch("beads.py", { cache: "no-cache" }).then((r) => r.text()),
     fetch("fonts/DejaVuSans.ttf").then((r) => r.arrayBuffer()),
     fetch("fonts/DejaVuSans-Bold.ttf").then((r) => r.arrayBuffer()),
   ]);
