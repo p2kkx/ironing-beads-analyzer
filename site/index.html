@@ -16,7 +16,8 @@
   .logo { height:2.2rem; width:auto; flex:none; }
   p.lead { margin:0 0 20px; color:var(--muted); }
   .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
-  #drop { border:2px dashed var(--line); border-radius:10px; padding:28px 16px; text-align:center; cursor:pointer; color:var(--muted); }
+  #drop { border:2px dashed var(--line); border-radius:10px; padding:28px 16px; text-align:center; color:var(--muted); }
+  #drop button { margin-top:10px; font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 12px; cursor:pointer; }
   #drop.over { border-color:var(--accent); color:var(--fg); }
   .opts { display:flex; flex-wrap:wrap; gap:16px; margin-top:14px; }
   label { display:flex; flex-direction:column; font-size:.85rem; color:var(--muted); gap:4px; }
@@ -79,7 +80,7 @@
   <p class="lead">Drop an image of an ironing-bead template or a photo of finished beads. You get the pattern, color counts and board size, right in your browser. Nothing is uploaded.</p>
 
   <div class="card">
-    <div id="drop" tabindex="0">Drop images here, paste with Ctrl+V, or click to choose (PNG, JPG, …)</div>
+    <div id="drop" tabindex="0">Drop images here or paste with Ctrl+V<br><button type="button" id="pick">Choose files…</button></div>
     <input id="file" type="file" accept="image/*" multiple hidden>
     <div class="opts">
       <label>Max colors (optional)<input id="colors" type="number" min="1" placeholder="auto"></label>
@@ -612,8 +613,7 @@ function add(files) {
 }
 
 const drop = $("drop");
-drop.onclick = () => $("file").click();
-drop.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") $("file").click(); };
+$("pick").onclick = () => $("file").click();
 $("file").onchange = (e) => { add(e.target.files); e.target.value = ""; };
 drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
 drop.ondragleave = () => drop.classList.remove("over");
