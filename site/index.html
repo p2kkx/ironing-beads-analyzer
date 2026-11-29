@@ -60,6 +60,11 @@
   .sizes { display:flex; flex-direction:column; gap:4px; }
   .hint { font-size:.75rem; color:var(--muted); }
   .hidden-input { position:absolute; opacity:0; width:0; height:0; pointer-events:none; }
+  #bulk { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; }
+  #bulk[hidden], #zipopts[hidden] { display:none; }
+  #zipopts { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; width:100%; }
+  #zipopts label { flex-direction:row; align-items:center; gap:6px; font-size:.9rem; color:var(--fg); }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid var(--accent); }
   details { margin-top:8px; }
   details summary { cursor:pointer; color:var(--muted); font-size:.85rem; }
   #modal { position:fixed; inset:0; z-index:10; background:rgba(0,0,0,.88); display:none; overflow:hidden; touch-action:none; }
@@ -94,6 +99,18 @@
   </div>
 
   <div id="status"></div>
+  <div id="bulk" class="card" hidden>
+    <button type="button" id="zipbtn" class="ghost">Download all…</button>
+    <button type="button" id="delall" class="ghost">Delete all</button>
+    <div id="zipopts" hidden>
+      <label><input type="checkbox" value="preview" checked> Preview PNG</label>
+      <label><input type="checkbox" value="melted"> Melted PNG</label>
+      <label><input type="checkbox" value="irb" checked> .irb</label>
+      <label><input type="checkbox" value="colors"> Colors CSV</label>
+      <label><input type="checkbox" value="grid"> Grid CSV</label>
+      <button type="button" id="zipgo">Download ZIP</button>
+    </div>
+  </div>
   <div id="results"></div>
 
   <div id="modal" role="dialog" aria-modal="true" aria-label="Original image">
@@ -139,13 +156,16 @@ worker.onmessage = (e) => {
     return;
   }
   const card = $("r" + m.id);
+  if (!card) { busy = false; $("status").textContent = ""; pump(); return; } // deleted while it was being analyzed
   if (m.type === "error") {
     card.innerHTML = `<h2></h2><p class="err"></p>`;
     card.querySelector("h2").textContent = m.name;
     card.querySelector("p").textContent = "Could not analyze this image: " + m.message;
+    card.append(deleteButton(card));
   } else {
     render(card, m);
   }
+  updateBulk();
   busy = false;
   $("status").textContent = "";
   pump();
@@ -487,14 +507,25 @@ function render(card, m) {
   rb.className = "orig"; rb.style.marginLeft = "0"; rb.textContent = "Re-analyze with current settings";
   rb.onclick = () => {
     editors.delete(api); if (activeEd === api) activeEd = null;
+    card._api = null;
     card.innerHTML = `<h2></h2><p style="color:var(--muted)">Waiting…</p>`;
     card.querySelector("h2").textContent = orig.name;
     queue.push({ id: m.id, file: orig.file });
     pump();
   };
   dl.append(rb);
+  dl.append(deleteButton(card));
 
   const api = {
+    // Files for the ZIP: kinds are preview, melted, irb, colors, grid.
+    async files(kinds) {
+      const f = await ensureFiles(), out = [];
+      for (const k of kinds) {
+        if (k === "melted") out.push({ name: irbName.replace(/\.irb$/, "") + "_melted.png", bytes: new Uint8Array(await (await meltedPng()).arrayBuffer()) });
+        else out.push({ name: f[k].name, bytes: f[k].bytes });
+      }
+      return out;
+    },
     key(e) {
       const k = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && k === "z") { e.shiftKey ? acts.redo() : acts.undo(); }
@@ -509,6 +540,7 @@ function render(card, m) {
     },
   };
   api.setBoard = (b) => { st.board = b; refresh(); };
+  card._api = api;
   editors.add(api);
   activeEd = api;
   refresh();
@@ -598,6 +630,75 @@ async function pump() {
   worker.postMessage({ id, name: file.name, bytes, pitch: num($("pitch")), colors: num($("colors")), board: boardValue() }, [bytes]);
 }
 
+function deleteButton(card) {
+  const b = document.createElement("button");
+  b.className = "ghost"; b.textContent = "Delete";
+  b.onclick = () => removeCard(card);
+  return b;
+}
+function removeCard(card) {
+  const id = +card.id.slice(1);
+  if (card._api) { editors.delete(card._api); if (activeEd === card._api) activeEd = null; }
+  const qi = queue.findIndex((q) => q.id === id);
+  if (qi >= 0) queue.splice(qi, 1);
+  if (originals[id]) { URL.revokeObjectURL(originals[id].url); delete originals[id]; }
+  card.remove();
+  updateBulk();
+}
+const updateBulk = () => { $("bulk").hidden = !$("results").children.length; if ($("bulk").hidden) $("zipopts").hidden = true; };
+
+// ---- ZIP (store only, no compression: PNG and small text files) ----
+const CRC = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+const crc32 = (b) => { let c = ~0; for (const v of b) c = CRC[(c ^ v) & 255] ^ (c >>> 8); return ~c >>> 0; };
+function makeZip(files) {
+  const enc = new TextEncoder(), parts = [], dir = [];
+  const d = new Date(), time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  let off = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), crc = crc32(f.bytes), n = f.bytes.length;
+    const h = new DataView(new ArrayBuffer(30));
+    [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x800, 2], [8, 0, 2], [10, time, 2], [12, date, 2], [14, crc, 4], [18, n, 4], [22, n, 4], [26, name.length, 2], [28, 0, 2]]
+      .forEach(([o, v, w]) => (w === 4 ? h.setUint32(o, v, true) : h.setUint16(o, v, true)));
+    parts.push(h.buffer, name, f.bytes);
+    const c = new DataView(new ArrayBuffer(46));
+    [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x800, 2], [10, 0, 2], [12, time, 2], [14, date, 2], [16, crc, 4], [20, n, 4], [24, n, 4], [28, name.length, 2], [42, off, 4]]
+      .forEach(([o, v, w]) => (w === 4 ? c.setUint32(o, v, true) : c.setUint16(o, v, true)));
+    dir.push(c.buffer, name);
+    off += 30 + name.length + n;
+  }
+  const size = dir.reduce((a, p) => a + p.byteLength, 0), e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+  e.setUint32(12, size, true); e.setUint32(16, off, true);
+  return new Blob([...parts, ...dir, e.buffer], { type: "application/zip" });
+}
+
+$("zipbtn").onclick = () => { $("zipopts").hidden = !$("zipopts").hidden; };
+$("delall").onclick = () => {
+  const cards = [...$("results").children];
+  if (cards.length && confirm(`Delete all ${cards.length} results?`)) cards.forEach(removeCard);
+};
+$("zipgo").onclick = async () => {
+  const kinds = [...$("zipopts").querySelectorAll("input:checked")].map((i) => i.value);
+  const cards = [...$("results").children].filter((c) => c._api);
+  if (!kinds.length || !cards.length) { $("status").textContent = !kinds.length ? "Select at least one format." : "No finished results to download."; return; }
+  const b = $("zipgo"); b.disabled = true;
+  try {
+    const files = [], used = new Set();
+    for (const c of cards) for (const f of await c._api.files(kinds)) {
+      let name = f.name, i = 2;
+      while (used.has(name)) name = f.name.replace(/(\.[^.]*)?$/, (x) => `-${i++}${x}`);
+      used.add(name); files.push({ name, bytes: f.bytes });
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(makeZip(files));
+    a.download = "ironing-beads.zip"; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    $("status").textContent = "";
+  } catch (err) { alert("ZIP failed: " + err.message); }
+  b.disabled = false;
+};
+
 function add(files) {
   for (const file of files) {
     if (!file.type.startsWith("image/")) continue;
@@ -608,6 +709,7 @@ function add(files) {
     card.innerHTML = `<h2></h2><p style="color:var(--muted)">Waiting…</p>`;
     card.querySelector("h2").textContent = file.name;
     $("results").prepend(card);
+    updateBulk();
     originals[id] = { name: file.name, file, url: URL.createObjectURL(file) };
     queue.push({ id, file });
   }
