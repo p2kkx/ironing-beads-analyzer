@@ -214,6 +214,18 @@ def analyze(path, pitch=None, max_colors=None, hexagonal=False, grid=None):
     """hexagonal=True: every second row is shifted by half a bead (hexagonal pegboards).
     grid: a dict like detect_grid returns (e.g. adjusted by the user); skips the detection."""
     rgb, bg, angle = prepare(path)
+    return analyze_rgb(rgb, bg, angle, pitch, max_colors, hexagonal, grid)
+
+
+def preview_cells(png_path, grid, hexagonal=False, max_colors=None):
+    """Fast analysis of an already prepared image (see grid_preview) for live previews -> JSON-able dict."""
+    rgb = np.asarray(Image.open(png_path).convert("RGB")).astype(float)
+    labels, pal, (_, _, _, shifted) = analyze_rgb(rgb, border_color(rgb), 0.0, None, max_colors, hexagonal, grid)
+    return dict(labels=labels.tolist(), shifted=shifted,
+                pal=["#%02x%02x%02x" % tuple(int(v) for v in c) for c in pal])
+
+
+def analyze_rgb(rgb, bg, angle, pitch=None, max_colors=None, hexagonal=False, grid=None):
     gray = rgb.mean(2)
     h, w = gray.shape
     grid = grid or detect_grid(rgb, pitch, hexagonal)

@@ -72,8 +72,26 @@ json.dumps(beads.grid_preview(a["path"], a["png"], a["pitch"], a["hexagonal"]))
   }
 }
 
+// Live preview: quick analysis of the prepared image with the current grid settings.
+async function doPreview({ id, seq, grid, hexagonal, colors }) {
+  try {
+    ready = ready || init();
+    const py = await ready;
+    py.globals.set("args", py.toPy({ png: `/work/${id}/prepared.png`, grid, hexagonal, colors }));
+    const out = py.runPython(`
+import json
+a = args.to_py() if hasattr(args, "to_py") else args
+json.dumps(beads.preview_cells(a["png"], a["grid"], a["hexagonal"], a["colors"]))
+`);
+    postMessage({ type: "preview", id, seq, data: JSON.parse(out) });
+  } catch (err) {
+    postMessage({ type: "preview", id, seq, error: String(err.message || err).split("\n").filter(Boolean).pop() });
+  }
+}
+
 onmessage = async (e) => {
   if (e.data.type === "export") return doExport(e.data);
+  if (e.data.type === "preview") return doPreview(e.data);
   if (e.data.type === "grid") return doGrid(e.data);
   const { id, name, bytes, pitch, colors, board, hexagonal, grid } = e.data;
   try {

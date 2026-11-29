@@ -22,6 +22,11 @@
   #drop.over { border-color:var(--accent); color:var(--fg); }
   .opts { display:flex; flex-wrap:wrap; gap:16px; margin-top:14px; }
   label { display:flex; flex-direction:column; font-size:.85rem; color:var(--muted); gap:4px; }
+  .pair { display:flex; flex-wrap:wrap; gap:16px; }
+  .pane { flex:1 1 300px; min-width:0; }
+  .pane canvas { display:block; max-width:100%; height:auto; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  .phead { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; font-size:.9rem; }
+  label.inl { flex-direction:row; align-items:center; gap:4px; }
   select { padding:6px 8px; font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
   input[type=number] { width:130px; padding:6px 8px; font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
   button, a.btn { display:inline-flex; align-items:center; gap:6px; padding:7px 14px; font:inherit; font-size:.9rem; color:var(--accent-fg); background:var(--accent); border:0; border-radius:6px; cursor:pointer; text-decoration:none; }
@@ -96,15 +101,8 @@
     <div id="drop" tabindex="0">Drop images here or paste with Ctrl+V<br><button type="button" id="pick">Choose files…</button><p id="pastemsg" style="user-select:text"></p></div>
     <div id="pastebox" contenteditable="true" aria-hidden="true"></div>
     <input id="file" type="file" accept="image/*" multiple hidden>
-    <div class="opts">
-      <label>Max colors<input id="colors" type="number" min="1" placeholder="auto"></label>
-      <label>Grid spacing in px<input id="pitch" type="number" min="4" step="0.1" placeholder="auto"></label>
-      <label>Grid layout<select id="layout"><option value="square">Square</option><option value="hexagonal">Hexagonal</option></select></label>
-      <label>Board width, pegs<input id="boardw" type="number" min="1" placeholder="auto"></label>
-      <label>Board height, pegs<input id="boardh" type="number" min="1" placeholder="auto"></label>
-      <button type="button" id="help" class="ghost" style="margin-left:auto;align-self:flex-end">Help</button>
-    </div>
-    <p id="helptext" hidden style="margin:12px 0 0;font-size:.85rem;color:var(--muted)">Photos usually need “Max colors” (e.g. 5).<br>Use “Grid spacing” only if the detected grid is off (if none is found, 50 cells along the longer side are assumed).<br>Each image is shown with its grid first: adjust it, then press “Analyze”.<br>“Hexagonal”: every second row sits half a bead to the side.<br>With a board size the motif is placed in the board’s top-left corner.<br>On auto only the motif size is shown.</p>
+    <div style="text-align:right;margin-top:8px"><button type="button" id="help" class="ghost">Help</button></div>
+    <p id="helptext" hidden style="margin:8px 0 0;font-size:.85rem;color:var(--muted)">Every image is shown twice: the original with the grid on the left, the finished bead pattern on the right. Change the settings and the pattern updates live.<br>Each cell of the grid should sit on one bead. Drag the original to move the grid. “Hexagonal” is for boards whose rows are offset by half a bead.<br>Photos usually need “Max colors” (e.g. 5). With a board size the pattern is placed in the board’s top-left corner and you see how many boards it needs.<br>“Edit pattern” opens the editor with downloads for the result.</p>
   </div>
 
   <div id="status"></div>
@@ -148,12 +146,6 @@ const originals = {};
 const pending = new Map();
 let nextReq = 1, activeEd = null;
 const editors = new Set();
-// [width, height] in pegs, or null (auto). If only one side is given, the board is square.
-const boardValue = () => {
-  const n = (id) => { const v = Number($(id).value); return v >= 1 ? Math.floor(v) : null; };
-  const w = n("boardw"), hh = n("boardh");
-  return w || hh ? [w || hh, hh || w] : null;
-};
 let busy = false, nextId = 1;
 
 worker.onmessage = (e) => {
@@ -162,6 +154,13 @@ worker.onmessage = (e) => {
   if (m.type === "exported" || m.type === "export-error") {
     const pr = pending.get(m.reqId); pending.delete(m.reqId);
     if (pr) m.type === "exported" ? pr.res(m.files) : pr.rej(new Error(m.message));
+    return;
+  }
+  if (m.type === "preview") {
+    const o = originals[m.id];
+    busy = false; pump();
+    if (!o || !o.setupDraw || m.seq !== o.seq) return;
+    if (m.error) $("status").textContent = "Preview failed: " + m.error; else o.setupDraw(m.data);
     return;
   }
   if (m.type === "grid") {
@@ -609,14 +608,12 @@ function render(card, m) {
       return true;
     },
   };
-  api.setBoard = (b) => { st.board = b; refresh(); };
   card._api = api;
   editors.add(api);
   activeEd = api;
   refresh();
 }
 
-["boardw", "boardh"].forEach((id) => $(id).addEventListener("input", () => editors.forEach((ed) => ed.setBoard(boardValue()))));
 
 document.addEventListener("keydown", (e) => {
   if (modal.classList.contains("open") || !activeEd) return;
@@ -694,81 +691,144 @@ window.addEventListener("resize", () => { if (modal.classList.contains("open")) 
 async function pump() {
   if (busy || !queue.length) return;
   busy = true;
-  const { id, file, kind, hexagonal, grid } = queue.shift();
-  const num = (el) => (el.value === "" ? null : Number(el.value));
+  const { id, file, kind, hexagonal, grid, colors, board, seq } = queue.shift();
+  if (kind === "preview") return worker.postMessage({ type: "preview", id, seq, grid, hexagonal, colors });
   const bytes = await file.arrayBuffer();
-  if (kind === "grid") worker.postMessage({ type: "grid", id, name: file.name, bytes, pitch: num($("pitch")), hexagonal }, [bytes]);
-  else worker.postMessage({ id, name: file.name, bytes, pitch: num($("pitch")), colors: num($("colors")), board: boardValue(), hexagonal, grid }, [bytes]);
+  if (kind === "grid") worker.postMessage({ type: "grid", id, name: file.name, bytes, pitch: null, hexagonal }, [bytes]);
+  else worker.postMessage({ id, name: file.name, bytes, pitch: null, colors, board, hexagonal, grid }, [bytes]);
 }
 
-// Step 1 of an analysis: the image with the assumed grid. The user adjusts it, then presses "Analyze".
+// Step 1 of an analysis: the original with the grid next to the live bead pattern. Every setting is per image.
+let seqCounter = 0;
 function showSetup(card, id) {
-  const o = originals[id], P = o.prep, g = o.grid;
+  const o = originals[id], P = o.prep, g = o.grid, cfg = (o.cfg = o.cfg || { colors: null, bw: null, bh: null, show: true });
   card.innerHTML = `<h2></h2>
-    <div class="editor">
-      <div class="board"><canvas></canvas></div>
-      <div class="panel">
-        <label>Grid layout<select data-k="layout"><option value="square">Square</option><option value="hexagonal">Hexagonal</option></select></label>
-        <label>Spacing: <b data-v="px"></b> px<input type="range" data-k="px" step="0.05"></label>
-        <label>Horizontal position: <b data-v="ox"></b><input type="range" data-k="ox" step="0.1"></label>
-        <label>Vertical position: <b data-v="oy"></b><input type="range" data-k="oy" step="0.1"></label>
-        <div class="row"><button type="button" class="tool" data-swap hidden>Swap shifted rows</button></div>
-        <div class="hint">Each circle should sit in the middle of one bead. Drag on the image to move the grid.</div>
-        <div class="row"><button type="button" data-go>Analyze</button></div>
-      </div>
+    <div class="pair">
+      <div class="pane"><div class="phead"><b>Original</b><label class="inl"><input type="checkbox" data-show> Grid</label></div><canvas data-orig></canvas></div>
+      <div class="pane"><div class="phead"><b>Pattern</b><span class="hint" data-info></span></div><canvas data-res></canvas></div>
     </div>
-    <div class="dl"></div>`;
+    <div class="opts">
+      <label>Grid layout<select data-k="layout"><option value="square">Square</option><option value="hexagonal">Hexagonal</option></select></label>
+      <label>Spacing: <b data-v="px"></b> px<input type="range" data-k="px" step="0.05"></label>
+      <label>Horizontal position: <b data-v="ox"></b><input type="range" data-k="ox" step="0.1"></label>
+      <label>Vertical position: <b data-v="oy"></b><input type="range" data-k="oy" step="0.1"></label>
+      <label>Max colors<input type="number" min="1" placeholder="auto" data-k="colors"></label>
+      <label>Board width, pegs<input type="number" min="1" placeholder="auto" data-k="bw"></label>
+      <label>Board height, pegs<input type="number" min="1" placeholder="auto" data-k="bh"></label>
+      <button type="button" class="tool" data-swap hidden>Swap shifted rows</button>
+    </div>
+    <div class="dl"><button type="button" data-go>Edit pattern</button></div>`;
   card.querySelector("h2").textContent = o.name;
   card.querySelector(".dl").append(deleteButton(card));
-  const canvas = card.querySelector("canvas"), c = canvas.getContext("2d");
-  const sc = Math.min(1, 760 / P.w), hex = () => o.hexagonal;
-  canvas.width = Math.round(P.w * sc); canvas.height = Math.round(P.h * sc);
-  const q = (k) => card.querySelector(`[data-k="${k}"]`), v = (k) => card.querySelector(`[data-v="${k}"]`);
-  const mod = (a, n) => ((a % n) + n) % n;
-  function draw() {
-    c.drawImage(P.img, 0, 0, canvas.width, canvas.height);
-    const r = g.px * 0.4 * sc;
-    if (g.px * sc < 3) return; // too fine to draw
-    for (let i = 0; g.oy + i * g.py < P.h + g.py; i++) for (let j = -1; g.ox + j * g.px < P.w + g.px; j++) {
-      const x = (g.ox + j * g.px + (hex() && i % 2 === g.par ? g.px / 2 : 0)) * sc, y = (g.oy + i * g.py) * sc;
-      c.beginPath(); c.arc(x, y, r, 0, 7); c.lineWidth = 3; c.strokeStyle = "rgba(0,0,0,.7)"; c.stroke();
-      c.lineWidth = 1.5; c.strokeStyle = "rgba(255,255,255,.95)"; c.stroke();
+  const oc = card.querySelector("[data-orig]"), octx = oc.getContext("2d"), rc = card.querySelector("[data-res]"), rctx = rc.getContext("2d");
+  const hex = () => o.hexagonal, q = (k) => card.querySelector(`[data-k="${k}"]`), v = (k) => card.querySelector(`[data-v="${k}"]`);
+  const mod = (a, n) => ((a % n) + n) % n, num = (el) => (el.value === "" ? null : Math.max(1, Math.floor(Number(el.value))));
+  const sc = Math.min(1, 520 / P.w);
+  oc.width = Math.round(P.w * sc); oc.height = Math.round(P.h * sc);
+
+  function drawOrig() {
+    octx.drawImage(P.img, 0, 0, oc.width, oc.height);
+    if (!cfg.show || g.px * sc < 3) return;
+    octx.strokeStyle = "rgba(255,0,110,.7)"; octx.lineWidth = 1; octx.beginPath();
+    if (!hex()) {
+      for (let x = g.ox - g.px / 2; x < P.w; x += g.px) { octx.moveTo(x * sc, 0); octx.lineTo(x * sc, oc.height); }
+      for (let y = g.oy - g.py / 2; y < P.h; y += g.py) { octx.moveTo(0, y * sc); octx.lineTo(oc.width, y * sc); }
+    } else {  // hexagon outlines, rows offset by half a bead
+      const r = g.px / Math.sqrt(3);
+      for (let i = 0; g.oy + i * g.py < P.h + g.py; i++) for (let j = -1; g.ox + j * g.px < P.w + g.px; j++) {
+        const cx = g.ox + j * g.px + (i % 2 === g.par ? g.px / 2 : 0), cy = g.oy + i * g.py;
+        for (let a = 0; a < 6; a++) { const t = Math.PI / 2 + a * Math.PI / 3; octx[a ? "lineTo" : "moveTo"]((cx + r * Math.cos(t)) * sc, (cy + r * Math.sin(t)) * sc); }
+        octx.closePath();
+      }
     }
+    octx.stroke();
   }
-  function sync() {
+  function drawResult() {
+    const d = o.lastData;
+    if (!d) return;
+    const rows = d.labels.length, cols = d.labels[0].length, hx = d.shifted != null, par = d.shifted === "even" ? 1 : 0, rk = hx ? Math.sqrt(3) / 2 : 1;
+    const b = cfg.bw || cfg.bh ? [cfg.bw || cfg.bh, cfg.bh || cfg.bw] : null;
+    const dC = b ? Math.ceil(cols / b[0]) * b[0] : cols, dR = b ? Math.ceil(rows / b[1]) * b[1] : rows;
+    const S = Math.max(8, Math.min(24, Math.floor(520 / (dC + (hx ? 0.5 : 0)))));
+    rc.width = Math.ceil((dC + (hx ? 0.5 : 0)) * S) + 2; rc.height = Math.ceil(((dR - 1) * rk + 1) * S) + 2;
+    rctx.fillStyle = "#fff"; rctx.fillRect(0, 0, rc.width, rc.height);
+    const cx = (i, j) => 1 + (j + 0.5 + (hx && i % 2 === par ? 0.5 : 0)) * S, cy = (i) => 1 + (i * rk + 0.5) * S;
+    let beads = 0; const used = new Set();
+    for (let i = 0; i < dR; i++) for (let j = 0; j < dC; j++) {
+      const k = i < rows && j < cols ? d.labels[i][j] : -1;
+      rctx.beginPath();
+      if (k < 0) { rctx.fillStyle = "#d4d4d4"; rctx.arc(cx(i, j), cy(i), 1.5, 0, 7); rctx.fill(); continue; }
+      beads++; used.add(k);
+      rctx.fillStyle = d.pal[k]; rctx.strokeStyle = "#555"; rctx.lineWidth = 1;
+      rctx.arc(cx(i, j), cy(i), S / 2 - 1, 0, 7); rctx.fill(); rctx.stroke();
+      rctx.beginPath(); rctx.fillStyle = lighten(d.pal[k]); rctx.arc(cx(i, j), cy(i), S * 0.14, 0, 7); rctx.fill();
+    }
+    if (b) {
+      rctx.strokeStyle = "#555"; rctx.lineWidth = 2; rctx.beginPath();
+      for (let t = 0; t <= dC; t += b[0]) { rctx.moveTo(1 + t * S, 0); rctx.lineTo(1 + t * S, rc.height); }
+      for (let t = 0; t <= dR; t += b[1]) { rctx.moveTo(0, 1 + t * rk * S); rctx.lineTo(rc.width, 1 + t * rk * S); }
+      rctx.stroke();
+    }
+    const nb = b ? Math.ceil(cols / b[0]) * Math.ceil(rows / b[1]) : 0;
+    card.querySelector("[data-info]").textContent = `${cols} × ${rows} pegs · ${beads} beads · ${used.size} colors${b ? ` · ${nb} board${nb > 1 ? "s" : ""} ${b[0]}×${b[1]}` : ""}`;
+  }
+  o.setupDraw = (data) => { o.lastData = data; drawResult(); };
+
+  let timer = null;
+  const schedule = () => {  // live update: the latest settings win, older queued previews are dropped
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      for (let i = queue.length - 1; i >= 0; i--) if (queue[i].kind === "preview" && queue[i].id === id) queue.splice(i, 1);
+      o.seq = ++seqCounter;
+      queue.push({ id, kind: "preview", seq: o.seq, hexagonal: o.hexagonal, grid: { ...g }, colors: cfg.colors });
+      pump();
+    }, 100);
+  };
+  function sync(recompute = true) {
     q("layout").value = hex() ? "hexagonal" : "square";
-    q("px").min = Math.max(4, o.px0 * 0.5); q("px").max = o.px0 * 1.6;
+    q("px").min = 4; q("px").max = Math.max(o.px0 * 1.6, Math.min(P.w, P.h) / 3);
     q("ox").max = g.px; q("oy").max = g.py;
     for (const k of ["px", "ox", "oy"]) { q(k).value = g[k]; v(k).textContent = (+g[k]).toFixed(1); }
     card.querySelector("[data-swap]").hidden = !hex();
-    draw();
+    card.querySelector("[data-show]").checked = cfg.show;
+    drawOrig();
+    if (recompute) schedule();
   }
   q("px").oninput = () => { g.px = +q("px").value; g.py = hex() ? g.px * ROWK : g.px * o.ratio; g.ox = mod(g.ox, g.px); g.oy = mod(g.oy, g.py); sync(); };
   q("ox").oninput = () => { g.ox = +q("ox").value; sync(); };
   q("oy").oninput = () => { g.oy = +q("oy").value; sync(); };
   card.querySelector("[data-swap]").onclick = () => { g.par = 1 - g.par; sync(); };
+  card.querySelector("[data-show]").onchange = (e) => { cfg.show = e.target.checked; drawOrig(); };
+  q("colors").value = cfg.colors ?? ""; q("bw").value = cfg.bw ?? ""; q("bh").value = cfg.bh ?? "";
+  q("colors").oninput = () => { cfg.colors = num(q("colors")); schedule(); };
+  q("bw").oninput = () => { cfg.bw = num(q("bw")); drawResult(); };
+  q("bh").oninput = () => { cfg.bh = num(q("bh")); drawResult(); };
   let drag = null;
-  canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, ox: g.ox, oy: g.oy }; });
-  canvas.addEventListener("pointermove", (e) => {
+  oc.addEventListener("pointerdown", (e) => { oc.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, ox: g.ox, oy: g.oy }; });
+  oc.addEventListener("pointermove", (e) => {
     if (!drag) return;
-    g.ox = mod(drag.ox + (e.clientX - drag.x) / sc, g.px); g.oy = mod(drag.oy + (e.clientY - drag.y) / sc, g.py); sync();
+    const k = P.w / oc.getBoundingClientRect().width;  // CSS pixels -> image pixels
+    g.ox = mod(drag.ox + (e.clientX - drag.x) * k, g.px); g.oy = mod(drag.oy + (e.clientY - drag.y) * k, g.py); sync();
   });
-  canvas.addEventListener("pointerup", () => { drag = null; });
-  canvas.style.cursor = "grab";
+  oc.addEventListener("pointerup", () => { drag = null; });
+  oc.style.cursor = "grab";
   q("layout").onchange = () => {  // a different geometry needs a new detection
-    o.hexagonal = q("layout").value === "hexagonal";
-    card.innerHTML = `<h2></h2><p style="color:var(--muted)">Waiting…</p>`;
+    o.hexagonal = q("layout").value === "hexagonal"; o.setupDraw = null; o.lastData = null;
+    card.innerHTML = `<h2></h2><p style="color:var(--muted)">Looking for the grid…</p>`;
     card.querySelector("h2").textContent = o.name;
     queue.push({ id, file: o.file, kind: "grid", hexagonal: o.hexagonal });
     pump();
   };
   card.querySelector("[data-go]").onclick = () => {
+    o.setupDraw = null;
+    const board = cfg.bw || cfg.bh ? [cfg.bw || cfg.bh, cfg.bh || cfg.bw] : null;
     card.innerHTML = `<h2></h2><p style="color:var(--muted)">Waiting…</p>`;
     card.querySelector("h2").textContent = o.name;
-    queue.push({ id, file: o.file, kind: "analyze", hexagonal: o.hexagonal, grid: { ...g } });
+    queue.push({ id, file: o.file, kind: "analyze", hexagonal: o.hexagonal, grid: { ...g }, colors: cfg.colors, board });
     pump();
   };
   sync();
+  if (o.lastData) drawResult();
 }
 
 function deleteButton(card) {
@@ -851,7 +911,7 @@ function add(files) {
     card.querySelector("h2").textContent = file.name;
     $("results").prepend(card);
     updateBulk();
-    const hexagonal = $("layout").value === "hexagonal";
+    const hexagonal = false;
     originals[id] = { name: file.name, file, url: URL.createObjectURL(file), hexagonal };
     queue.push({ id, file, kind: "grid", hexagonal });
   }
