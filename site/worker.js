@@ -51,9 +51,31 @@ files = beads.export_irb(a["path"], a["out"], a["board"])
   }
 }
 
+// Find the grid of an image: the prepared (cut, straightened) image as PNG plus the grid parameters.
+async function doGrid({ id, name, bytes, pitch, hexagonal }) {
+  try {
+    ready = ready || init();
+    const py = await ready;
+    postMessage({ type: "status", text: `Looking for the grid of ${name}…` });
+    const dir = `/work/${id}`;
+    py.FS.mkdirTree(dir);
+    py.FS.writeFile(`${dir}/${name}`, new Uint8Array(bytes));
+    py.globals.set("args", py.toPy({ path: `${dir}/${name}`, png: `${dir}/prepared.png`, pitch, hexagonal }));
+    const grid = py.runPython(`
+import json
+a = args.to_py() if hasattr(args, "to_py") else args
+json.dumps(beads.grid_preview(a["path"], a["png"], a["pitch"], a["hexagonal"]))
+`);
+    postMessage({ type: "grid", id, name, grid: JSON.parse(grid), png: py.FS.readFile(`${dir}/prepared.png`) });
+  } catch (err) {
+    postMessage({ type: "error", id, name, message: String(err.message || err).split("\n").filter(Boolean).pop() });
+  }
+}
+
 onmessage = async (e) => {
   if (e.data.type === "export") return doExport(e.data);
-  const { id, name, bytes, pitch, colors, board, hexagonal } = e.data;
+  if (e.data.type === "grid") return doGrid(e.data);
+  const { id, name, bytes, pitch, colors, board, hexagonal, grid } = e.data;
   try {
     ready = ready || init();
     const py = await ready;
@@ -61,10 +83,10 @@ onmessage = async (e) => {
     const dir = `/work/${id}`;
     py.FS.mkdirTree(dir);
     py.FS.writeFile(`${dir}/${name}`, new Uint8Array(bytes));
-    py.globals.set("args", py.toPy({ path: `${dir}/${name}`, out: dir, pitch, colors, board, hexagonal }));
+    py.globals.set("args", py.toPy({ path: `${dir}/${name}`, out: dir, pitch, colors, board, hexagonal, grid }));
     const summary = py.runPython(`
 a = args.to_py() if hasattr(args, "to_py") else args
-summary, files = beads.process(a["path"], a["out"], a["pitch"], a["colors"], a["board"], a["hexagonal"])
+summary, files = beads.process(a["path"], a["out"], a["pitch"], a["colors"], a["board"], a["hexagonal"], a["grid"])
 "\\n".join(summary) + "\\n\\u0000" + "\\n".join(f"{k}={v}" for k, v in files.items())
 `);
     const [text, fileList] = summary.split("\n\u0000");

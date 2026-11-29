@@ -123,8 +123,8 @@ def border_color(rgb):
     return np.median(b, 0)
 
 
-def analyze(path, pitch=None, max_colors=None, hexagonal=False):
-    """hexagonal=True: every second row is shifted by half a bead (hexagonal pegboards)."""
+def prepare(path):
+    """Load the image, cut off dark borders and straighten it -> (rgb, border color, rotation in degrees)."""
     rgb = np.asarray(Image.open(path).convert("RGB")).astype(float)
     rgb = crop_board(rgb)
     bg = border_color(rgb)
@@ -135,8 +135,47 @@ def analyze(path, pitch=None, max_colors=None, hexagonal=False):
         rgb = np.asarray(im).astype(float)
     else:
         angle = 0.0
+    return rgb, bg, angle
+
+
+def _sampling(p):
+    ang = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+    dirs = np.stack([np.sin(ang), np.cos(ang)], 1)
+    # Measure color on a ring around the center (skips bead holes and peg dots)
+    sample = np.concatenate([dirs * p * rad for rad in (0.24, 0.32)])
+    radii = np.arange(0.36, 0.49, 0.03) * p  # range where the outline of round beads lies
+    return dirs, sample, radii
+
+
+def _measure(rgb, grid, hexagonal):
+    """Color of every grid cell. grid = px, py (spacing), ox, oy (center of the first bead) and
+    par (hexagonal: rows with i % 2 == par are shifted by half a bead)."""
+    px, py, ox, oy, par = grid["px"], grid["py"], grid["ox"], grid["oy"], grid["par"]
+    h, w = rgb.shape[:2]
+    p = px if hexagonal else min(px, py)
+    _, sample, _ = _sampling(p)
+    ys = np.arange(oy, h, py)
+    xs = np.arange(ox, w, px)[None, :] + np.where(np.arange(len(ys)) % 2 == par, px / 2 if hexagonal else 0, 0)[:, None]
+    colors = np.zeros((len(ys), xs.shape[1], 3))
+    valid = np.zeros((len(ys), xs.shape[1]), bool)
+    spread = []
+    for i, y in enumerate(ys):
+        for j, x in enumerate(xs[i]):
+            if not (p * 0.35 <= y < h - p * 0.35 - 1 and p * 0.35 <= x < w - p * 0.35 - 1):
+                continue  # cell is not fully inside the image
+            pts = np.rint(sample + (y, x)).astype(int)
+            vals = rgb[pts[:, 0], pts[:, 1]]
+            colors[i, j] = np.median(vals, 0)
+            valid[i, j] = True
+            spread.append(np.abs(vals - colors[i, j]).mean())
+    return xs, ys, colors, valid, np.mean(spread) if spread else 1e9
+
+
+def detect_grid(rgb, pitch=None, hexagonal=False, spacing_only=False):
+    """Find the grid: dict with px, py, ox, oy, par (see _measure)."""
     gray = rgb.mean(2)
     h, w = gray.shape
+
     def detect(axis):
         try:
             return find_pitch(gray, axis)
@@ -145,48 +184,43 @@ def analyze(path, pitch=None, max_colors=None, hexagonal=False):
     if hexagonal:
         # Along x all rows together repeat every half bead; the row spacing is ROW * bead spacing.
         if pitch:
-            px, py = pitch, pitch * ROW
+            px = pitch
         else:
             dx, dy = detect(1), detect(0)
             px = 2 * dx if dx else None
             if px and dy and abs(dy / ROW - px) > 0.15 * px:  # inconsistent: trust the vertical period
                 px = dy / ROW
             px = px or (dy / ROW if dy else max(h, w) / 50)
-            py = px * ROW
-        p = px
+        py = px * ROW
     else:
         px, py = (pitch, pitch) if pitch else (detect(1), detect(0))
         # No grid detected: assume 50 cells along the longer side (shortcut: fixed guess, user can set --pitch)
         px = py = px or py or max(h, w) / 50
-        p = min(px, py)
-    ang = np.linspace(0, 2 * np.pi, 24, endpoint=False)
-    dirs = np.stack([np.sin(ang), np.cos(ang)], 1)
-    # Measure color on a ring around the center (skips bead holes and peg dots)
-    sample = np.concatenate([dirs * p * rad for rad in (0.24, 0.32)])
-    radii = np.arange(0.36, 0.49, 0.03) * p  # range where the outline of round beads lies
-
-    def measure(ox, oy, par=0):
-        # par: rows with i % 2 == par are shifted by half a bead (only used with hexagonal)
-        ys = np.arange(oy, h, py)
-        xs = np.arange(ox, w, px)[None, :] + np.where(np.arange(len(ys)) % 2 == par, px / 2 if hexagonal else 0, 0)[:, None]
-        colors = np.zeros((len(ys), xs.shape[1], 3))
-        valid = np.zeros((len(ys), xs.shape[1]), bool)
-        spread = []
-        for i, y in enumerate(ys):
-            for j, x in enumerate(xs[i]):
-                if not (p * 0.35 <= y < h - p * 0.35 - 1 and p * 0.35 <= x < w - p * 0.35 - 1):
-                    continue  # cell is not fully inside the image
-                pts = np.rint(sample + (y, x)).astype(int)
-                vals = rgb[pts[:, 0], pts[:, 1]]
-                colors[i, j] = np.median(vals, 0)
-                valid[i, j] = True
-                spread.append(np.abs(vals - colors[i, j]).mean())
-        return xs, ys, colors, valid, np.mean(spread), par
-
     # Center vs. gap: take the phase where the measuring rings are most uniform
     cx, cy = find_offset(gray, px / 2 if hexagonal else px, 1), find_offset(gray, py, 0)
-    xs, ys, colors, valid, _, par = min((measure(ox, oy, q) for ox in cx for oy in cy for q in ((0, 1) if hexagonal else (0,))),
-                                        key=lambda m: m[4])
+    best = min(((_measure(rgb, dict(px=px, py=py, ox=ox, oy=oy, par=q), hexagonal)[4], ox, oy, q)
+                for ox in cx for oy in cy for q in ((0, 1) if hexagonal else (0,))))
+    return dict(px=float(px), py=float(py), ox=float(best[1]), oy=float(best[2]), par=best[3])
+
+
+def grid_preview(path, png_out, pitch=None, hexagonal=False):
+    """Prepare the image, find the grid and save the prepared image -> grid dict (plus w, h)."""
+    rgb, _, _ = prepare(path)
+    Image.fromarray(rgb.astype(np.uint8)).save(png_out)
+    return dict(detect_grid(rgb, pitch, hexagonal), w=rgb.shape[1], h=rgb.shape[0])
+
+
+def analyze(path, pitch=None, max_colors=None, hexagonal=False, grid=None):
+    """hexagonal=True: every second row is shifted by half a bead (hexagonal pegboards).
+    grid: a dict like detect_grid returns (e.g. adjusted by the user); skips the detection."""
+    rgb, bg, angle = prepare(path)
+    gray = rgb.mean(2)
+    h, w = gray.shape
+    grid = grid or detect_grid(rgb, pitch, hexagonal)
+    px, py, par = grid["px"], grid["py"], grid["par"]
+    p = px if hexagonal else min(px, py)
+    dirs, _, radii = _sampling(p)
+    xs, ys, colors, valid, _ = _measure(rgb, grid, hexagonal)
 
     rows, cols = xs.shape
     beads = valid.copy()
@@ -553,12 +587,12 @@ class HelpfulParser(argparse.ArgumentParser):
         self.exit(2, f"\nError: {message}\n")
 
 
-def process(img, out_dir, pitch=None, max_colors=None, board=None, hexagonal=False):
+def process(img, out_dir, pitch=None, max_colors=None, board=None, hexagonal=False, grid=None):
     """Analyze one image and write all output files into out_dir.
 
     Returns (summary_lines, files) where files maps "irb", "colors", "grid", "preview" to paths."""
     out_dir = Path(out_dir)
-    labels, pal, (px, py, angle, shifted) = analyze(img, pitch, max_colors, hexagonal)
+    labels, pal, (px, py, angle, shifted) = analyze(img, pitch, max_colors, hexagonal, grid)
     f1, f2, order, counts, hexes = write_csvs(img, labels, pal, out_dir)
     f3 = out_dir / f"{Path(img).stem}.irb"
     write_irb(f3, labels, pal, order, counts, {

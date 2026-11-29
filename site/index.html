@@ -102,8 +102,9 @@
       <label>Grid layout<select id="layout"><option value="square">Square</option><option value="hexagonal">Hexagonal</option></select></label>
       <label>Board width, pegs<input id="boardw" type="number" min="1" placeholder="auto"></label>
       <label>Board height, pegs<input id="boardh" type="number" min="1" placeholder="auto"></label>
+      <button type="button" id="help" class="ghost" style="margin-left:auto;align-self:flex-end">Help</button>
     </div>
-    <p style="margin:12px 0 0;font-size:.85rem;color:var(--muted)">Photos usually need “Max colors” (e.g. 5).<br>Use “Grid spacing” only if the detected grid is off (if none is found, 50 cells along the longer side are assumed).<br>Changed a setting? Use “Re-analyze” on a result.<br>“Hexagonal”: every second row sits half a bead to the side.<br>With a board size the motif is placed in the board’s top-left corner.<br>On auto only the motif size is shown.</p>
+    <p id="helptext" hidden style="margin:12px 0 0;font-size:.85rem;color:var(--muted)">Photos usually need “Max colors” (e.g. 5).<br>Use “Grid spacing” only if the detected grid is off (if none is found, 50 cells along the longer side are assumed).<br>Each image is shown with its grid first: adjust it, then press “Analyze”.<br>“Hexagonal”: every second row sits half a bead to the side.<br>With a board size the motif is placed in the board’s top-left corner.<br>On auto only the motif size is shown.</p>
   </div>
 
   <div id="status"></div>
@@ -161,6 +162,20 @@ worker.onmessage = (e) => {
   if (m.type === "exported" || m.type === "export-error") {
     const pr = pending.get(m.reqId); pending.delete(m.reqId);
     if (pr) m.type === "exported" ? pr.res(m.files) : pr.rej(new Error(m.message));
+    return;
+  }
+  if (m.type === "grid") {
+    const card = $("r" + m.id), o = originals[m.id];
+    busy = false; $("status").textContent = ""; pump();
+    if (!card || !o) return;
+    const { w, h, ...grid } = m.grid;
+    if (o.prep) URL.revokeObjectURL(o.prep.url);
+    const url = URL.createObjectURL(new Blob([m.png], { type: "image/png" })), img = new Image();
+    img.onload = () => {
+      Object.assign(o, { prep: { img, url, w, h }, grid, px0: grid.px, ratio: grid.py / grid.px });
+      showSetup(card, m.id);
+    };
+    img.src = url;
     return;
   }
   const card = $("r" + m.id);
@@ -562,14 +577,11 @@ function render(card, m) {
   ob.onclick = () => openModal(orig);
   dl.append(ob);
   const rb = document.createElement("button");
-  rb.className = "orig"; rb.style.marginLeft = "0"; rb.textContent = "Re-analyze with current settings";
+  rb.className = "orig"; rb.style.marginLeft = "0"; rb.textContent = "Adjust grid and re-analyze";
   rb.onclick = () => {
     editors.delete(api); if (activeEd === api) activeEd = null;
     card._api = null;
-    card.innerHTML = `<h2></h2><p style="color:var(--muted)">Waiting…</p>`;
-    card.querySelector("h2").textContent = orig.name;
-    queue.push({ id: m.id, file: orig.file });
-    pump();
+    showSetup(card, m.id);
   };
   dl.append(rb);
   dl.append(deleteButton(card));
@@ -682,10 +694,81 @@ window.addEventListener("resize", () => { if (modal.classList.contains("open")) 
 async function pump() {
   if (busy || !queue.length) return;
   busy = true;
-  const { id, file } = queue.shift();
+  const { id, file, kind, hexagonal, grid } = queue.shift();
   const num = (el) => (el.value === "" ? null : Number(el.value));
   const bytes = await file.arrayBuffer();
-  worker.postMessage({ id, name: file.name, bytes, pitch: num($("pitch")), colors: num($("colors")), board: boardValue(), hexagonal: $("layout").value === "hexagonal" }, [bytes]);
+  if (kind === "grid") worker.postMessage({ type: "grid", id, name: file.name, bytes, pitch: num($("pitch")), hexagonal }, [bytes]);
+  else worker.postMessage({ id, name: file.name, bytes, pitch: num($("pitch")), colors: num($("colors")), board: boardValue(), hexagonal, grid }, [bytes]);
+}
+
+// Step 1 of an analysis: the image with the assumed grid. The user adjusts it, then presses "Analyze".
+function showSetup(card, id) {
+  const o = originals[id], P = o.prep, g = o.grid;
+  card.innerHTML = `<h2></h2>
+    <div class="editor">
+      <div class="board"><canvas></canvas></div>
+      <div class="panel">
+        <label>Grid layout<select data-k="layout"><option value="square">Square</option><option value="hexagonal">Hexagonal</option></select></label>
+        <label>Spacing: <b data-v="px"></b> px<input type="range" data-k="px" step="0.05"></label>
+        <label>Horizontal position: <b data-v="ox"></b><input type="range" data-k="ox" step="0.1"></label>
+        <label>Vertical position: <b data-v="oy"></b><input type="range" data-k="oy" step="0.1"></label>
+        <div class="row"><button type="button" class="tool" data-swap hidden>Swap shifted rows</button></div>
+        <div class="hint">Each circle should sit in the middle of one bead. Drag on the image to move the grid.</div>
+        <div class="row"><button type="button" data-go>Analyze</button></div>
+      </div>
+    </div>
+    <div class="dl"></div>`;
+  card.querySelector("h2").textContent = o.name;
+  card.querySelector(".dl").append(deleteButton(card));
+  const canvas = card.querySelector("canvas"), c = canvas.getContext("2d");
+  const sc = Math.min(1, 760 / P.w), hex = () => o.hexagonal;
+  canvas.width = Math.round(P.w * sc); canvas.height = Math.round(P.h * sc);
+  const q = (k) => card.querySelector(`[data-k="${k}"]`), v = (k) => card.querySelector(`[data-v="${k}"]`);
+  const mod = (a, n) => ((a % n) + n) % n;
+  function draw() {
+    c.drawImage(P.img, 0, 0, canvas.width, canvas.height);
+    const r = g.px * 0.4 * sc;
+    if (g.px * sc < 3) return; // too fine to draw
+    for (let i = 0; g.oy + i * g.py < P.h + g.py; i++) for (let j = -1; g.ox + j * g.px < P.w + g.px; j++) {
+      const x = (g.ox + j * g.px + (hex() && i % 2 === g.par ? g.px / 2 : 0)) * sc, y = (g.oy + i * g.py) * sc;
+      c.beginPath(); c.arc(x, y, r, 0, 7); c.lineWidth = 3; c.strokeStyle = "rgba(0,0,0,.7)"; c.stroke();
+      c.lineWidth = 1.5; c.strokeStyle = "rgba(255,255,255,.95)"; c.stroke();
+    }
+  }
+  function sync() {
+    q("layout").value = hex() ? "hexagonal" : "square";
+    q("px").min = Math.max(4, o.px0 * 0.5); q("px").max = o.px0 * 1.6;
+    q("ox").max = g.px; q("oy").max = g.py;
+    for (const k of ["px", "ox", "oy"]) { q(k).value = g[k]; v(k).textContent = (+g[k]).toFixed(1); }
+    card.querySelector("[data-swap]").hidden = !hex();
+    draw();
+  }
+  q("px").oninput = () => { g.px = +q("px").value; g.py = hex() ? g.px * ROWK : g.px * o.ratio; g.ox = mod(g.ox, g.px); g.oy = mod(g.oy, g.py); sync(); };
+  q("ox").oninput = () => { g.ox = +q("ox").value; sync(); };
+  q("oy").oninput = () => { g.oy = +q("oy").value; sync(); };
+  card.querySelector("[data-swap]").onclick = () => { g.par = 1 - g.par; sync(); };
+  let drag = null;
+  canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, ox: g.ox, oy: g.oy }; });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    g.ox = mod(drag.ox + (e.clientX - drag.x) / sc, g.px); g.oy = mod(drag.oy + (e.clientY - drag.y) / sc, g.py); sync();
+  });
+  canvas.addEventListener("pointerup", () => { drag = null; });
+  canvas.style.cursor = "grab";
+  q("layout").onchange = () => {  // a different geometry needs a new detection
+    o.hexagonal = q("layout").value === "hexagonal";
+    card.innerHTML = `<h2></h2><p style="color:var(--muted)">Waiting…</p>`;
+    card.querySelector("h2").textContent = o.name;
+    queue.push({ id, file: o.file, kind: "grid", hexagonal: o.hexagonal });
+    pump();
+  };
+  card.querySelector("[data-go]").onclick = () => {
+    card.innerHTML = `<h2></h2><p style="color:var(--muted)">Waiting…</p>`;
+    card.querySelector("h2").textContent = o.name;
+    queue.push({ id, file: o.file, kind: "analyze", hexagonal: o.hexagonal, grid: { ...g } });
+    pump();
+  };
+  sync();
 }
 
 function deleteButton(card) {
@@ -699,7 +782,7 @@ function removeCard(card) {
   if (card._api) { editors.delete(card._api); if (activeEd === card._api) activeEd = null; }
   const qi = queue.findIndex((q) => q.id === id);
   if (qi >= 0) queue.splice(qi, 1);
-  if (originals[id]) { URL.revokeObjectURL(originals[id].url); delete originals[id]; }
+  if (originals[id]) { URL.revokeObjectURL(originals[id].url); if (originals[id].prep) URL.revokeObjectURL(originals[id].prep.url); delete originals[id]; }
   card.remove();
   updateBulk();
 }
@@ -768,14 +851,16 @@ function add(files) {
     card.querySelector("h2").textContent = file.name;
     $("results").prepend(card);
     updateBulk();
-    originals[id] = { name: file.name, file, url: URL.createObjectURL(file) };
-    queue.push({ id, file });
+    const hexagonal = $("layout").value === "hexagonal";
+    originals[id] = { name: file.name, file, url: URL.createObjectURL(file), hexagonal };
+    queue.push({ id, file, kind: "grid", hexagonal });
   }
   pump();
 }
 
 const drop = $("drop");
 $("pick").onclick = () => $("file").click();
+$("help").onclick = () => { $("helptext").hidden = !$("helptext").hidden; };
 $("file").onchange = (e) => { add(e.target.files); e.target.value = ""; };
 drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
 drop.ondragleave = () => drop.classList.remove("over");
