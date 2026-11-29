@@ -20,7 +20,8 @@
   #drop button { margin-top:10px; font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 12px; cursor:pointer; }
   #pastebox { position:absolute; opacity:0; width:1px; height:1px; overflow:hidden; }
   #drop.over { border-color:var(--accent); color:var(--fg); }
-  .opts { display:flex; flex-wrap:wrap; gap:16px; margin-top:14px; }
+  .opts { display:flex; flex-wrap:wrap; gap:16px; margin:14px 0 28px; }
+  .opts input.nv { width:5.4em; padding:2px 6px; font-size:.85rem; }
   label { display:flex; flex-direction:column; font-size:.85rem; color:var(--muted); gap:4px; }
   .pair { display:flex; flex-wrap:wrap; gap:16px; }
   .pane { flex:1 1 300px; min-width:0; }
@@ -278,10 +279,10 @@ function buildCard(card, id) {
     </div>
     <div class="opts">
       <label>Grid layout<select data-k="layout"><option value="square">Square</option><option value="hexagonal">Hexagonal</option></select></label>
-      <label><span>Spacing: <b data-v="px"></b> px</span><input type="range" data-k="px" step="0.05"></label>
-      <label><span>Horizontal position: <b data-v="ox"></b></span><input type="range" data-k="ox" step="0.1"></label>
-      <label><span>Vertical position: <b data-v="oy"></b></span><input type="range" data-k="oy" step="0.1"></label>
-      <label><span>Max colors: <b data-v="colors"></b></span><input type="range" min="0" max="30" step="1" data-k="colors"></label>
+      <label><span>Spacing: <input type="number" class="nv" data-n="px" min="4" step="0.1"> px</span><input type="range" data-k="px" step="0.05"></label>
+      <label><span>Horizontal position: <input type="number" class="nv" data-n="ox" step="0.1"></span><input type="range" data-k="ox" step="0.1"></label>
+      <label><span>Vertical position: <input type="number" class="nv" data-n="oy" step="0.1"></span><input type="range" data-k="oy" step="0.1"></label>
+      <label><span>Max colors: <input type="number" class="nv" data-n="colors" min="1" max="62" placeholder="auto"></span><input type="range" min="0" max="30" step="1" data-k="colors"></label>
       <label>Board width, pegs<input type="number" min="1" placeholder="auto" data-k="bw"></label>
       <label>Board height, pegs<input type="number" min="1" placeholder="auto" data-k="bh"></label>
     </div>
@@ -670,7 +671,7 @@ function buildCard(card, id) {
 
   // ---- settings of this image: the original with its grid; every change analyzes again, live ----
   const oc = card.querySelector("[data-orig]"), octx = oc.getContext("2d"), resPane = card.querySelector(".pane.res");
-  const hexMode = () => o.hexagonal, q = (k) => card.querySelector(`[data-k="${k}"]`), v = (k) => card.querySelector(`[data-v="${k}"]`);
+  const hexMode = () => o.hexagonal, q = (k) => card.querySelector(`[data-k="${k}"]`), nv = (k) => card.querySelector(`[data-n="${k}"]`);
   const mod = (a, n) => ((a % n) + n) % n, num = (el) => (el.value === "" ? null : Math.max(1, Math.floor(Number(el.value))));
   const sc = Math.min(1, (oc.closest(".pane").clientWidth || 440) / P.w);
   oc.width = Math.round(P.w * sc); oc.height = Math.round(P.h * sc);
@@ -727,19 +728,25 @@ function buildCard(card, id) {
     q("layout").value = hexMode() ? "hexagonal" : "square";
     q("px").min = 4; q("px").max = Math.max(o.px0 * 1.6, Math.min(P.w, P.h) / 3);
     q("ox").max = g.px; q("oy").max = g.py;
-    for (const k of ["px", "ox", "oy"]) { q(k).value = g[k]; v(k).textContent = (+g[k]).toFixed(1); }
+    for (const k of ["px", "ox", "oy"]) { q(k).value = g[k]; if (document.activeElement !== nv(k)) nv(k).value = (+g[k]).toFixed(1); }
     card.querySelector("[data-show]").checked = cfg.show;
     drawOrig();
     if (recompute) schedule();
   }
   o.regrid = () => { resPane.classList.remove("loading"); sync(); };  // a new detection (layout changed)
-  q("px").oninput = () => { g.px = +q("px").value; g.py = hexMode() ? g.px * ROWK : g.px * o.ratio; g.ox = mod(g.ox, g.px); g.oy = mod(g.oy, g.py); sync(); };
+  // Every value can be set with the slider or by typing a number.
+  const setPx = (x) => { g.px = x; g.py = hexMode() ? g.px * ROWK : g.px * o.ratio; g.ox = mod(g.ox, g.px); g.oy = mod(g.oy, g.py); sync(); };
+  q("px").oninput = () => setPx(+q("px").value);
   q("ox").oninput = () => { g.ox = +q("ox").value; sync(); };
   q("oy").oninput = () => { g.oy = +q("oy").value; sync(); };
+  nv("px").oninput = () => { const x = +nv("px").value; if (x >= 4) setPx(x); };
+  nv("ox").oninput = () => { if (nv("ox").value !== "") { g.ox = mod(+nv("ox").value, g.px); sync(); } };
+  nv("oy").oninput = () => { if (nv("oy").value !== "") { g.oy = mod(+nv("oy").value, g.py); sync(); } };
   card.querySelector("[data-show]").onchange = (e) => { cfg.show = e.target.checked; drawOrig(); };
-  const showColors = () => { v("colors").textContent = cfg.colors ?? "auto"; };
-  q("colors").value = 0; showColors();
+  const showColors = () => { q("colors").value = Math.min(30, cfg.colors ?? 0); if (document.activeElement !== nv("colors")) nv("colors").value = cfg.colors ?? ""; };
+  showColors();
   q("colors").oninput = () => { cfg.colors = +q("colors").value || null; showColors(); schedule(); };
+  nv("colors").oninput = () => { const x = Math.floor(+nv("colors").value); cfg.colors = x >= 1 ? Math.min(62, x) : null; showColors(); schedule(); };
   q("bw").oninput = () => { cfg.bw = num(q("bw")); st.board = boardOf(); refresh(); };
   q("bh").oninput = () => { cfg.bh = num(q("bh")); st.board = boardOf(); refresh(); };
   let drag = null;
