@@ -111,7 +111,7 @@
     <div id="pastebox" contenteditable="true" aria-hidden="true"></div>
     <input id="file" type="file" accept="image/*" multiple hidden>
     <div style="text-align:right;margin-top:8px"><button type="button" id="help" class="ghost">Help</button></div>
-    <p id="helptext" hidden style="margin:8px 0 0;font-size:.85rem;color:var(--muted)">Every image is shown twice: the original with the grid on the left, the finished bead pattern on the right. Change the settings and the pattern updates live.<br>Each cell of the grid should sit on one bead. Drag the original to move the grid. “Hexagonal” is for boards whose rows are offset by half a bead.<br>Photos usually need “Max colors” (e.g. 5). With a board size the pattern is placed in the board’s top-left corner and you see how many boards it needs.<br>Shortcuts: P Paint, E Erase, I Pick, C Change color, A Add color, G Grid, M Melt, Ctrl+Z Undo, Ctrl+Y Redo.<br>“Edit pattern” opens the editor with downloads for the result.</p>
+    <p id="helptext" hidden style="margin:8px 0 0;font-size:.85rem;color:var(--muted)">Every image is shown twice: the original with the grid on the left, the finished bead pattern on the right. Change the settings and the pattern updates live.<br>Each cell of the grid should sit on one bead. Drag the original to move the grid. “Hexagonal” is for boards whose rows are offset by half a bead.<br>Photos usually need “Max colors” (e.g. 5). With a board size the pattern is placed in the board’s top-left corner and you see how many boards it needs.<br>Shortcuts: P Paint, E Erase, I Pick, A Add color, G Grid, M Melt, Ctrl+Z Undo, Ctrl+Y Redo.<br>“Edit pattern” opens the editor with downloads for the result.</p>
   </div>
 
   <div id="status"></div>
@@ -272,7 +272,7 @@ function buildCard(card, id) {
   const o = originals[id], P = o.prep, g = o.grid, cfg = (o.cfg = { colors: null, bw: null, bh: null, show: true });
   const stem = o.name.replace(/\.[^.]*$/, ""), irbName = stem + ".irb";
   const st = { par: null, meta: [], pal: [], grid: [[-1]], board: null };
-  let analysisSnap = "", groupOpen = false;  // groupOpen: a re-analysis already has its undo step
+  let pkReady = false, analysisSnap = "", groupOpen = false;  // groupOpen: a re-analysis already has its undo step
   const hx = () => st.par != null, rowK = () => (hx() ? ROWK : 1), shOf = (i) => (hx() && i % 2 === st.par ? 0.5 : 0);
   let rows = 0, cols = 0, dRows = 0, dCols = 0, S = 22;
   let tool = "paint", cur = 0, painting = false, last = null, melted = true;
@@ -299,7 +299,6 @@ function buildCard(card, id) {
           <button class="tool" data-tool="paint" title="Paint (P)">${icon("paint")}Paint</button>
           <button class="tool" data-tool="erase" title="Remove bead (E)">${icon("erase")}Erase</button>
           <button class="tool" data-tool="pick" title="Pick color from a bead (I)">${icon("pick")}Pick</button>
-          <button class="tool" data-act="recolor" title="Change the selected color everywhere (C)">${icon("recolor")}Change color</button>
           <button class="tool" data-act="add" title="Add a new color (A)">${icon("add")}Add color</button>
         </div>
       </div>
@@ -314,10 +313,9 @@ function buildCard(card, id) {
     <div class="editor">
       <div class="panel"><div class="pal"></div></div>
       <div class="panel">
-        <div class="picker" hidden>
+        <div class="picker">
           <div class="pkrow"><canvas data-sv width="240" height="170"></canvas><canvas data-hue width="24" height="170"></canvas></div>
-          <div class="chips"><span class="chip2" data-was></span>was<span class="chip2" data-now></span><input class="hexin" data-hex maxlength="7" spellcheck="false"></div>
-          <div class="row"><button type="button" data-pk="ok">Done</button><button type="button" class="tool" data-pk="cancel">Cancel</button></div>
+          <div class="chips"><span class="chip2" data-now></span><input class="hexin" data-hex maxlength="7" spellcheck="false"></div>
         </div>
         <div class="sizes">
           <span class="hint">Size: add or remove a line at</span>
@@ -427,7 +425,7 @@ function buildCard(card, id) {
       b.querySelector(".sym").textContent = SYMS[i];
       b.querySelector(".hex").textContent = hex.toUpperCase();
       b.querySelector(".cnt").textContent = c[i];
-      b.onclick = () => { pk.hidden = true; cur = i; if (tool === "erase" || tool === "pick") tool = "paint"; refresh(); };
+      b.onclick = () => { cur = i; if (tool === "erase" || tool === "pick") tool = "paint"; refresh(); };
       palEl.append(b);
     });
     const beads = c.reduce((a, b) => a + b, 0), used = c.filter(Boolean).length;
@@ -444,6 +442,7 @@ function buildCard(card, id) {
     card.querySelector('[data-act="redo"]').disabled = !redo.length;
     card.querySelector('[data-act="reset"]').disabled = !isDirty();
     card.querySelector('[data-act="melt"]').checked = melted;
+    if (pkReady) syncPicker();
   }
   const snap = () => JSON.stringify({ pal: st.pal, grid: st.grid, par: st.par });
   const restore = (s) => { const o = JSON.parse(s); st.pal = o.pal; st.grid = o.grid; st.par = o.par; cur = Math.min(cur, st.pal.length - 1); };
@@ -493,10 +492,10 @@ function buildCard(card, id) {
     redo() { if (redo.length) { undo.push(snap()); restore(redo.pop()); groupOpen = false; refresh(); } },
     melt() { melted = !melted; refresh(); },
     reset() { checkpoint(); restore(analysisSnap); refresh(); },
-    recolor() { openPicker(false); },
     add() {
       if (st.pal.length >= SYMS.length) { alert("At most " + SYMS.length + " colors fit in the .irb format."); return; }
-      openPicker(true);
+      checkpoint();
+      st.pal.push(st.pal[cur]); cur = st.pal.length - 1; tool = "paint"; refresh();
     },
   };
   // Color picker: saturation/brightness square plus hue bar, next to the pattern. It starts at the selected color.
@@ -529,19 +528,26 @@ function buildCard(card, id) {
     huex.lineWidth = 3; huex.strokeStyle = "#000"; huex.strokeRect(0, y - 2, hueC.width, 4);
     huex.lineWidth = 1.5; huex.strokeStyle = "#fff"; huex.strokeRect(0, y - 2, hueC.width, 4);
   }
-  function pickerUpdate(fromUser = true) {
-    const hex = hsv2hex(ph, ps, pv);
-    if (fromUser) st.pal[cur] = hex;
+  // The picker always edits the selected color; keep it in step with the palette (selection, undo, add).
+  function syncPicker() {
+    const hex = st.pal[cur];
+    if (!hex) return;
+    if (hex !== hsv2hex(ph, ps, pv)) [ph, ps, pv] = hex2hsv(hex);
     pk.querySelector("[data-now]").style.background = hex;
     if (document.activeElement !== hexIn) hexIn.value = hex.toUpperCase();
     drawPicker();
-    if (fromUser) refresh();
+  }
+  let pkEdit = false;  // one undo step per drag / typed hex
+  function pickerUpdate() {
+    if (!pkEdit) { checkpoint(); pkEdit = true; }
+    st.pal[cur] = hsv2hex(ph, ps, pv);
+    refresh();
   }
   const drag2 = (c, fn) => {  // pointer drag on a canvas: fn gets x, y in 0..1
     const at = (e) => { const r = c.getBoundingClientRect(); fn(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))); pickerUpdate(); };
     c.addEventListener("pointerdown", (e) => { c.setPointerCapture(e.pointerId); c._d = true; at(e); });
     c.addEventListener("pointermove", (e) => { if (c._d) at(e); });
-    c.addEventListener("pointerup", () => { c._d = false; });
+    c.addEventListener("pointerup", () => { c._d = false; pkEdit = false; });
   };
   drag2(svC, (x, y) => { ps = x; pv = 1 - y; });
   drag2(hueC, (x, y) => { ph = y * 360; });
@@ -549,17 +555,8 @@ function buildCard(card, id) {
     const t = hexIn.value.startsWith("#") ? hexIn.value : "#" + hexIn.value;
     if (/^#[0-9a-f]{6}$/i.test(t)) { [ph, ps, pv] = hex2hsv(t.toLowerCase()); pickerUpdate(); }
   });
-  hexIn.addEventListener("blur", () => pickerUpdate(false));
-  function openPicker(isNew) {
-    const was = st.pal[cur];
-    checkpoint();
-    if (isNew) { st.pal.push(was); cur = st.pal.length - 1; tool = "paint"; }
-    [ph, ps, pv] = hex2hsv(was);
-    pk.querySelector("[data-was]").style.background = was;
-    pk.hidden = false; pickerUpdate(false); refresh();
-  }
-  pk.querySelector('[data-pk="ok"]').onclick = () => { pk.hidden = true; };
-  pk.querySelector('[data-pk="cancel"]').onclick = () => { pk.hidden = true; restore(undo.pop()); redo.length = 0; refresh(); };
+  hexIn.addEventListener("blur", () => { pkEdit = false; syncPicker(); });
+  pkReady = true; refresh();
   function resize(edge, d) {
     const w = st.grid[0].length, hgt = st.grid.length, blank = () => Array(w).fill(-1);
     if (d < 0 && ((edge === "top" || edge === "bottom") ? hgt : w) <= 1) return;
@@ -662,7 +659,6 @@ function buildCard(card, id) {
       else if (k === "p") { tool = "paint"; refresh(); }
       else if (k === "e") { tool = "erase"; refresh(); }
       else if (k === "i") { tool = "pick"; refresh(); }
-      else if (k === "c") acts.recolor();
       else if (k === "a") acts.add();
       else if (k === "g") card.querySelector("[data-show]").click();
       else if (k === "m") acts.melt();
