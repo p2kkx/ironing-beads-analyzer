@@ -79,7 +79,7 @@
   <p class="lead">Drop an image of an ironing-bead template or a photo of finished beads. You get the pattern, color counts and board size, right in your browser. Nothing is uploaded.</p>
 
   <div class="card">
-    <div id="drop" tabindex="0">Drop images here or click to choose (PNG, JPG, …)</div>
+    <div id="drop" tabindex="0">Drop images here, paste with Ctrl+V, or click to choose (PNG, JPG, …)</div>
     <input id="file" type="file" accept="image/*" multiple hidden>
     <div class="opts">
       <label>Max colors (optional)<input id="colors" type="number" min="1" placeholder="auto"></label>
@@ -618,6 +618,13 @@ $("file").onchange = (e) => { add(e.target.files); e.target.value = ""; };
 drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
 drop.ondragleave = () => drop.classList.remove("over");
 drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); add(e.dataTransfer.files); };
+// Ctrl+V anywhere: add images from the clipboard (pasted screenshots are all named "image.png").
+document.addEventListener("paste", (e) => {
+  const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+  if (!imgs.length) return;
+  e.preventDefault();
+  add(imgs.map((f, i) => new File([f], `pasted-${new Date().toISOString().slice(11, 19).replace(/:/g, "")}${i ? "-" + i : ""}.png`, { type: f.type })));
+});
 </script>
 </body>
 </html>
