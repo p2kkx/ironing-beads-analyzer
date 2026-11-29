@@ -275,7 +275,7 @@ function buildCard(card, id) {
     <h2></h2>
     <div class="pair">
       <div class="pane"><div class="phead"><b>Original</b><label class="inl"><input type="checkbox" data-show> Grid</label></div><canvas data-orig></canvas></div>
-      <div class="pane res"><div class="phead"><b>Pattern</b><button class="tool" data-act="melt" title="Simulate ironing: the beads melt together (M)">${icon("melt")}Melt (M)</button></div><div class="board"><canvas data-pat></canvas></div></div>
+      <div class="pane res"><div class="phead"><b>Pattern</b><label class="inl" title="Simulate ironing: the beads melt together (M)"><input type="checkbox" data-act="melt"> Melt (M)</label></div><div class="board"><canvas data-pat></canvas></div></div>
     </div>
     <div class="opts">
       <label>Grid layout<select data-k="layout"><option value="square">Square</option><option value="hexagonal">Hexagonal</option></select></label>
@@ -435,7 +435,7 @@ function buildCard(card, id) {
     card.querySelector('[data-act="undo"]').disabled = !undo.length;
     card.querySelector('[data-act="redo"]').disabled = !redo.length;
     card.querySelector('[data-act="reset"]').disabled = !isDirty();
-    card.querySelector('[data-act="melt"]').classList.toggle("on", melted);
+    card.querySelector('[data-act="melt"]').checked = melted;
   }
   const snap = () => JSON.stringify({ pal: st.pal, grid: st.grid, par: st.par });
   const restore = (s) => { const o = JSON.parse(s); st.pal = o.pal; st.grid = o.grid; st.par = o.par; cur = Math.min(cur, st.pal.length - 1); };
