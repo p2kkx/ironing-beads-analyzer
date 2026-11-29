@@ -87,7 +87,7 @@
       <label>Board width, pegs (optional)<input id="boardw" type="number" min="1" placeholder="auto"></label>
       <label>Board height, pegs (optional)<input id="boardh" type="number" min="1" placeholder="auto"></label>
     </div>
-    <p style="margin:12px 0 0;font-size:.85rem;color:var(--muted)">Photos usually need “Max colors” (e.g. 5).<br>Use “Grid spacing” only if the detected grid is off.<br>With a board size the motif is placed in the board’s top-left corner.<br>On auto only the motif size is shown.</p>
+    <p style="margin:12px 0 0;font-size:.85rem;color:var(--muted)">Photos usually need “Max colors” (e.g. 5).<br>Use “Grid spacing” only if the detected grid is off (if none is found, 50 cells along the longer side are assumed).<br>Changed a setting? Use “Re-analyze” on a result.<br>With a board size the motif is placed in the board’s top-left corner.<br>On auto only the motif size is shown.</p>
   </div>
 
   <div id="status"></div>
@@ -479,6 +479,16 @@ function render(card, m) {
   ob.className = "orig"; ob.innerHTML = icon("eye") + "View original";
   ob.onclick = () => openModal(orig);
   dl.append(ob);
+  const rb = document.createElement("button");
+  rb.className = "orig"; rb.style.marginLeft = "0"; rb.textContent = "Re-analyze with current settings";
+  rb.onclick = () => {
+    editors.delete(api); if (activeEd === api) activeEd = null;
+    card.innerHTML = `<h2></h2><p style="color:var(--muted)">Waiting…</p>`;
+    card.querySelector("h2").textContent = orig.name;
+    queue.push({ id: m.id, file: orig.file });
+    pump();
+  };
+  dl.append(rb);
 
   const api = {
     key(e) {
@@ -594,7 +604,7 @@ function add(files) {
     card.innerHTML = `<h2></h2><p style="color:var(--muted)">Waiting…</p>`;
     card.querySelector("h2").textContent = file.name;
     $("results").prepend(card);
-    originals[id] = { name: file.name, url: URL.createObjectURL(file) };
+    originals[id] = { name: file.name, file, url: URL.createObjectURL(file) };
     queue.push({ id, file });
   }
   pump();

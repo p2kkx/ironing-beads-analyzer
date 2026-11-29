@@ -130,8 +130,14 @@ def analyze(path, pitch=None, max_colors=None):
         angle = 0.0
     gray = rgb.mean(2)
     h, w = gray.shape
-    px = pitch or find_pitch(gray, 1)
-    py = pitch or find_pitch(gray, 0)
+    def detect(axis):
+        try:
+            return find_pitch(gray, axis)
+        except (ValueError, StopIteration):  # no periodic structure found
+            return None
+    px, py = (pitch, pitch) if pitch else (detect(1), detect(0))
+    # No grid detected: assume 50 cells along the longer side (shortcut: fixed guess, user can set --pitch)
+    px = py = px or py or max(h, w) / 50
     p = min(px, py)
     ang = np.linspace(0, 2 * np.pi, 24, endpoint=False)
     dirs = np.stack([np.sin(ang), np.cos(ang)], 1)
