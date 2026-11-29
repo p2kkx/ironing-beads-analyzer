@@ -227,6 +227,13 @@ const ICONS = {
   close: '<path d="M18 6L6 18M6 6l12 12"/>',
 };
 const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
+// Pattern cursor: a crosshair with the icon of the active tool next to it (hotspot = crosshair centre).
+const cursorFor = (t) => {
+  const g = (w, c) => `<g fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">${g(3, "#fff")}<path d="M12 2v20M2 12h20"/></g>${g(1.5, "#000")}<path d="M12 2v20M2 12h20"/></g>` +
+    `<svg x="16" y="16" width="22" height="22" viewBox="0 0 24 24">${g(4, "#fff")}${ICONS[t]}</g>${g(2, "#000")}${ICONS[t]}</g></svg></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, crosshair`;
+};
 const TYPES = { irb: "text/plain", colors: "text/csv", grid: "text/csv", preview: "image/png", pdf5: "application/pdf", pdf25: "application/pdf" };
 const LABELS = { preview: "Download PNG", irb: "Download .irb", colors: "Colors CSV", grid: "Grid CSV", pdf5: "PDF Midi 5 mm", pdf25: "PDF Mini 2.5 mm" };
 const DL_ICONS = { preview: "image", irb: "file", colors: "table", grid: "table", pdf5: "file", pdf25: "file" };
@@ -432,6 +439,7 @@ function buildCard(card, id) {
     const pitch = st.meta.map((l) => l.match(/^pitch_px\s*=\s*([\d.]+)/)).find(Boolean);
     statsEl.textContent = `${cols} × ${rows} pegs${hx() ? " (hexagonal)" : ""} · ${beads} beads · ${used} colors${pitch ? ` · grid spacing ${(+pitch[1]).toFixed(1)} px` : ""}${boardTxt}`;
     card.querySelectorAll("[data-tool]").forEach((b) => b.classList.toggle("on", b.dataset.tool === tool));
+    canvas.style.cursor = cursorFor(tool);
     card.querySelector('[data-act="undo"]').disabled = !undo.length;
     card.querySelector('[data-act="redo"]').disabled = !redo.length;
     card.querySelector('[data-act="reset"]').disabled = !isDirty();
