@@ -59,8 +59,8 @@ are trimmed of spaces. Readers MUST ignore unknown keys. If a key appears twice,
 | `source`       | text                | file name of the source (image) the pattern was generated from |
 | `width`        | integer ≥ 1         | number of columns in the grid |
 | `height`       | integer ≥ 1         | number of rows in the grid |
-| `layout`       | `square` or `offset` | grid geometry, default `square`. With `offset` every second row sits half a bead to the right (hexagonal pegboards), see 4 |
-| `shifted_rows` | `odd` or `even`     | only with `layout = offset`: which rows, counted from 1, are shifted right. Default `odd` |
+| `layout`       | `square` or `hexagonal` | grid geometry, default `square`. With `hexagonal` every second row sits half a bead to the right, see 4 |
+| `shifted_rows` | `odd` or `even`     | only with `layout = hexagonal`: which rows, counted from 1, are shifted right. Default `odd` |
 | `beads`        | integer ≥ 0         | total number of beads (all cells other than `.`) |
 | `colors`       | integer ≥ 0         | number of palette entries |
 | `pitch_px`     | decimal number      | detected grid spacing in the source image, in pixels |
@@ -100,7 +100,7 @@ One line per color, fields separated by whitespace (spaces/tabs, any number):
 - Line 1 is the **top**, character 1 is the **left**, as you look at the template (front side).
   Coordinates (row, column) count from 0 at the top left.
 - With `layout = square` (the default) the grid is square: every cell has neighbors above, below, left and right.
-- With `layout = offset` the text is the same, but the rows listed in `shifted_rows` are drawn half a cell
+- With `layout = hexagonal` the text is the same, but the rows listed in `shifted_rows` are drawn half a cell
   further right, and the row spacing is √3/2 of the cell width. Each bead then has up to six neighbors. The text
   alone still shows the motif, only squeezed; readers that do not know `layout` show a square grid.
 - The section ends at the next `[section]` or at the end of the file. Blank lines at the end of the

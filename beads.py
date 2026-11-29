@@ -123,8 +123,8 @@ def border_color(rgb):
     return np.median(b, 0)
 
 
-def analyze(path, pitch=None, max_colors=None, offset=False):
-    """offset=True: every second row is shifted by half a bead (hexagonal pegboards)."""
+def analyze(path, pitch=None, max_colors=None, hexagonal=False):
+    """hexagonal=True: every second row is shifted by half a bead (hexagonal pegboards)."""
     rgb = np.asarray(Image.open(path).convert("RGB")).astype(float)
     rgb = crop_board(rgb)
     bg = border_color(rgb)
@@ -142,7 +142,7 @@ def analyze(path, pitch=None, max_colors=None, offset=False):
             return find_pitch(gray, axis)
         except (ValueError, StopIteration):  # no periodic structure found
             return None
-    if offset:
+    if hexagonal:
         # Along x all rows together repeat every half bead; the row spacing is ROW * bead spacing.
         if pitch:
             px, py = pitch, pitch * ROW
@@ -166,9 +166,9 @@ def analyze(path, pitch=None, max_colors=None, offset=False):
     radii = np.arange(0.36, 0.49, 0.03) * p  # range where the outline of round beads lies
 
     def measure(ox, oy, par=0):
-        # par: rows with i % 2 == par are shifted by half a bead (only used with offset)
+        # par: rows with i % 2 == par are shifted by half a bead (only used with hexagonal)
         ys = np.arange(oy, h, py)
-        xs = np.arange(ox, w, px)[None, :] + np.where(np.arange(len(ys)) % 2 == par, px / 2 if offset else 0, 0)[:, None]
+        xs = np.arange(ox, w, px)[None, :] + np.where(np.arange(len(ys)) % 2 == par, px / 2 if hexagonal else 0, 0)[:, None]
         colors = np.zeros((len(ys), xs.shape[1], 3))
         valid = np.zeros((len(ys), xs.shape[1]), bool)
         spread = []
@@ -184,8 +184,8 @@ def analyze(path, pitch=None, max_colors=None, offset=False):
         return xs, ys, colors, valid, np.mean(spread), par
 
     # Center vs. gap: take the phase where the measuring rings are most uniform
-    cx, cy = find_offset(gray, px / 2 if offset else px, 1), find_offset(gray, py, 0)
-    xs, ys, colors, valid, _, par = min((measure(ox, oy, q) for ox in cx for oy in cy for q in ((0, 1) if offset else (0,))),
+    cx, cy = find_offset(gray, px / 2 if hexagonal else px, 1), find_offset(gray, py, 0)
+    xs, ys, colors, valid, _, par = min((measure(ox, oy, q) for ox in cx for oy in cy for q in ((0, 1) if hexagonal else (0,))),
                                         key=lambda m: m[4])
 
     rows, cols = xs.shape
@@ -213,7 +213,7 @@ def analyze(path, pitch=None, max_colors=None, offset=False):
             continue
         seen[i, j] = True
         beads[i, j] = False
-        if offset:  # six neighbors: a shifted row touches columns j and j+1 above/below, a normal row j-1 and j
+        if hexagonal:  # six neighbors: a shifted row touches columns j and j+1 above/below, a normal row j-1 and j
             d = (0, 1) if i % 2 == par else (-1, 0)
             nbrs = [(i, j + 1), (i, j - 1)] + [(i + v, j + e) for v in (1, -1) for e in d]
         else:
@@ -260,7 +260,7 @@ def analyze(path, pitch=None, max_colors=None, offset=False):
         return lab[ii.min(): ii.max() + 1, jj.min(): jj.max() + 1], (q - ii.min()) % 2
 
     best = crop(labels, par)
-    if offset:
+    if hexagonal:
         # The same picture has two descriptions (the other row parity is shifted, some columns move by one):
         # take the narrower one, on a tie the one whose first row is not shifted.
         alt = np.full((rows, cols + 1), -1)
@@ -271,7 +271,7 @@ def analyze(path, pitch=None, max_colors=None, offset=False):
         best = min(best, other, key=key)
     labels, par = best
     # shifted_rows: "odd"/"even" = which rows (counted from 1) sit half a bead to the right, None = square grid
-    return labels, pal, (px, py, angle, (("odd", "even")[par] if offset else None))
+    return labels, pal, (px, py, angle, (("odd", "even")[par] if hexagonal else None))
 
 
 def write_csvs(path, labels, pal, out_dir):
@@ -299,7 +299,7 @@ def write_csvs(path, labels, pal, out_dir):
     return f1, f2, order, counts, hexes
 
 
-ROW = 3 ** 0.5 / 2  # row spacing / bead spacing on offset (hexagonal) boards
+ROW = 3 ** 0.5 / 2  # row spacing / bead spacing on hexagonal boards
 
 
 IRB_SYMBOLS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
@@ -358,8 +358,8 @@ def read_irb(path):
 
 
 def meta_shifted(meta):
-    """'odd' / 'even' (rows counted from 1 that sit half a bead to the right) for layout = offset, else None."""
-    if meta.get("layout", "square").lower() != "offset":
+    """'odd' / 'even' (rows counted from 1 that sit half a bead to the right) for layout = hexagonal, else None."""
+    if meta.get("layout", "square").lower() != "hexagonal":
         return None
     v = meta.get("shifted_rows", "odd").lower()
     if v not in ("odd", "even"):
@@ -553,12 +553,12 @@ class HelpfulParser(argparse.ArgumentParser):
         self.exit(2, f"\nError: {message}\n")
 
 
-def process(img, out_dir, pitch=None, max_colors=None, board=None, offset=False):
+def process(img, out_dir, pitch=None, max_colors=None, board=None, hexagonal=False):
     """Analyze one image and write all output files into out_dir.
 
     Returns (summary_lines, files) where files maps "irb", "colors", "grid", "preview" to paths."""
     out_dir = Path(out_dir)
-    labels, pal, (px, py, angle, shifted) = analyze(img, pitch, max_colors, offset)
+    labels, pal, (px, py, angle, shifted) = analyze(img, pitch, max_colors, hexagonal)
     f1, f2, order, counts, hexes = write_csvs(img, labels, pal, out_dir)
     f3 = out_dir / f"{Path(img).stem}.irb"
     write_irb(f3, labels, pal, order, counts, {
@@ -566,7 +566,7 @@ def process(img, out_dir, pitch=None, max_colors=None, board=None, offset=False)
         "source": Path(img).name,
         "width": labels.shape[1],
         "height": labels.shape[0],
-        **({"layout": "offset", "shifted_rows": shifted} if shifted else {}),
+        **({"layout": "hexagonal", "shifted_rows": shifted} if shifted else {}),
         "beads": sum(counts.values()),
         "colors": len(order),
         "pitch_px": round(float(px), 2),
@@ -577,7 +577,7 @@ def process(img, out_dir, pitch=None, max_colors=None, board=None, offset=False)
     f4 = out_dir / f"{Path(img).stem}_preview.png"
     render_preview(f4, Path(img).stem, labels, pal, order, counts, board, px, shifted)
     summary = [f"{img}: grid {labels.shape[1]}x{labels.shape[0]} (spacing {px:.1f}px), "
-               f"{'offset rows, ' if shifted else ''}rotation {angle:.1f}°, {sum(counts.values())} beads, {len(order)} colors"]
+               f"{'hexagonal, ' if shifted else ''}rotation {angle:.1f}°, {sum(counts.values())} beads, {len(order)} colors"]
     summary += [f"  {hexes[k]}  {color_name(pal[k]):12s} {counts[k]:5d}" for k in order]
     summary += [f"  {line}" for line in board_info(labels.shape[1], labels.shape[0], board)]
     return summary, {"irb": f3, "colors": f1, "grid": f2, "preview": f4}
@@ -619,7 +619,7 @@ def main():
     ap.add_argument("--board", type=parse_board, metavar="W[xH]",
                     help="size of your pegboard in pegs, width x height (one number = square); "
                          "the motif is placed in its top-left corner (default: auto, size taken from the motif)")
-    ap.add_argument("--offset", action="store_true",
+    ap.add_argument("--hexagonal", action="store_true",
                     help="every second row is shifted by half a bead (hexagonal pegboards)")
     ap.add_argument("--out", type=Path, metavar="FOLDER", help="output folder (default: next to the image)")
     ap.add_argument("--no-viewer", action="store_true", help="do not open the preview automatically")
@@ -636,7 +636,7 @@ def main():
     previews, failed = [], 0
     for img in a.images:
         try:
-            summary, files = process(img, a.out or Path(img).parent, a.pitch, a.colors, a.board, a.offset)
+            summary, files = process(img, a.out or Path(img).parent, a.pitch, a.colors, a.board, a.hexagonal)
         except Exception as e:  # broken image, no grid detected, ...
             print(f"{img}: could not be analyzed ({type(e).__name__}: {e})")
             failed += 1
