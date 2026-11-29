@@ -81,7 +81,7 @@
   <p class="lead">Drop an image of an ironing-bead template or a photo of finished beads. You get the pattern, color counts and board size, right in your browser. Nothing is uploaded.</p>
 
   <div class="card">
-    <div id="drop" tabindex="0">Drop images here or paste with Ctrl+V<br><button type="button" id="pick">Choose files…</button></div>
+    <div id="drop" tabindex="0">Drop images here or paste with Ctrl+V<br><button type="button" id="pick">Choose files…</button><p id="pastemsg"></p></div>
     <div id="pastebox" contenteditable="true" aria-hidden="true"></div>
     <input id="file" type="file" accept="image/*" multiple hidden>
     <div class="opts">
@@ -625,11 +625,19 @@ document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v" && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) $("pastebox").focus();
 });
 // Ctrl+V anywhere: add images from the clipboard (pasted screenshots are all named "image.png").
+const pasted = (files) => add(files.map((f, i) => new File([f], `pasted-${new Date().toISOString().slice(11, 19).replace(/:/g, "")}${i ? "-" + i : ""}.png`, { type: f.type })));
 document.addEventListener("paste", (e) => {
+  $("pastemsg").textContent = "";
   const imgs = [...e.clipboardData.items].filter((i) => i.type.startsWith("image/")).map((i) => i.getAsFile()).filter(Boolean);
-  if (!imgs.length) return;
-  e.preventDefault();
-  add(imgs.map((f, i) => new File([f], `pasted-${new Date().toISOString().slice(11, 19).replace(/:/g, "")}${i ? "-" + i : ""}.png`, { type: f.type })));
+  if (imgs.length) { e.preventDefault(); return pasted(imgs); }
+  // Fallback: Firefox may insert the image as an <img> into the editable box instead.
+  const types = [...e.clipboardData.types].join(", ") || "nothing";
+  setTimeout(async () => {
+    const box = $("pastebox"), img = box.querySelector("img");
+    try { if (img) pasted([await (await fetch(img.src)).blob()]); else $("pastemsg").textContent = `No image found in the clipboard (it contains: ${types}).`; }
+    catch (err) { $("pastemsg").textContent = "Could not read the pasted image: " + err.message; }
+    box.innerHTML = "";
+  });
 });
 </script>
 </body>
