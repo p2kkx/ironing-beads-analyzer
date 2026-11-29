@@ -114,24 +114,4 @@ onmessage = async (e) => {
   if (e.data.type === "preview") return doPreview(e.data);
   if (e.data.type === "pdf") return doPdf(e.data);
   if (e.data.type === "grid") return doGrid(e.data);
-  const { id, name, bytes, pitch, colors, board, hexagonal, grid } = e.data;
-  try {
-    ready = ready || init();
-    const py = await ready;
-    postMessage({ type: "status", text: `Analyzing ${name}…` });
-    const dir = `/work/${id}`;
-    py.FS.mkdirTree(dir);
-    py.FS.writeFile(`${dir}/${name}`, new Uint8Array(bytes));
-    py.globals.set("args", py.toPy({ path: `${dir}/${name}`, out: dir, pitch, colors, board, hexagonal, grid }));
-    const summary = py.runPython(`
-a = args.to_py() if hasattr(args, "to_py") else args
-summary, files = beads.process(a["path"], a["out"], a["pitch"], a["colors"], a["board"], a["hexagonal"], a["grid"])
-"\\n".join(summary) + "\\n\\u0000" + "\\n".join(f"{k}={v}" for k, v in files.items())
-`);
-    const [text, fileList] = summary.split("\n\u0000");
-    const files = collect(py, fileList);
-    postMessage({ type: "result", id, name, summary: text, files, board });
-  } catch (err) {
-    postMessage({ type: "error", id, name, message: String(err.message || err).split("\n").filter(Boolean).pop() });
-  }
 };

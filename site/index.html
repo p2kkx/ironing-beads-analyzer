@@ -166,8 +166,8 @@ worker.onmessage = (e) => {
   if (m.type === "preview") {
     const o = originals[m.id];
     busy = false; pump();
-    if (!o || !o.setupDraw || m.seq !== o.seq) return;
-    if (m.error) { $("status").textContent = "Preview failed: " + m.error; o.setupDraw(null); } else o.setupDraw(m.data);
+    if (!o || !o.onPreview || m.seq !== o.seq) return;
+    if (m.error) { $("status").textContent = "Preview failed: " + m.error; o.onPreview(null); } else o.onPreview(m.data);
     return;
   }
   if (m.type === "grid") {
@@ -175,11 +175,11 @@ worker.onmessage = (e) => {
     busy = false; $("status").textContent = ""; pump();
     if (!card || !o) return;
     const { w, h, ...grid } = m.grid;
-    if (o.prep) URL.revokeObjectURL(o.prep.url);
+    if (o.regrid) { Object.assign(o.grid, grid); o.px0 = m.grid.px; o.ratio = m.grid.py / m.grid.px; o.regrid(); return; }
     const url = URL.createObjectURL(new Blob([m.png], { type: "image/png" })), img = new Image();
     img.onload = () => {
       Object.assign(o, { prep: { img, url, w, h }, grid, px0: grid.px, ratio: grid.py / grid.px });
-      showSetup(card, m.id);
+      buildCard(card, m.id);
     };
     img.src = url;
     return;
@@ -257,19 +257,31 @@ const lighten = (hex) => {
   return "rgb(" + v.map((c) => Math.min(255, Math.round(c * 0.6 + 255 * 0.4))).join(",") + ")";
 };
 
-function render(card, m) {
-  const orig = originals[m.id];
-  const irbName = m.files.irb.name;
-  const st = { ...parseIrb(new TextDecoder().decode(m.files.irb.bytes)), board: m.board };
-  const board0 = m.board;
-  const initial = JSON.stringify({ pal: st.pal, grid: st.grid, par: st.par });
+function buildCard(card, id) {
+  const o = originals[id], P = o.prep, g = o.grid, cfg = (o.cfg = { colors: null, bw: null, bh: null, show: true });
+  const stem = o.name.replace(/\.[^.]*$/, ""), irbName = stem + ".irb";
+  const st = { par: null, meta: [], pal: [], grid: [[-1]], board: null };
+  let analysisSnap = "", groupOpen = false;  // groupOpen: a re-analysis already has its undo step
   const hx = () => st.par != null, rowK = () => (hx() ? ROWK : 1), shOf = (i) => (hx() && i % 2 === st.par ? 0.5 : 0);
   let rows = 0, cols = 0, dRows = 0, dCols = 0, S = 22;
-  let files = m.files, dirty = false, tool = "paint", cur = 0, painting = false, last = null, melted = false;
+  let tool = "paint", cur = 0, painting = false, last = null, melted = false;
   const undo = [], redo = [];
 
   card.innerHTML = `
     <h2></h2>
+    <div class="pair">
+      <div class="pane"><div class="phead"><b>Original</b><label class="inl"><input type="checkbox" data-show> Grid</label></div><canvas data-orig></canvas></div>
+      <div class="pane res"><div class="phead"><b>Pattern</b><span class="hint">Click or drag to edit</span></div><div class="board"><canvas data-pat></canvas></div></div>
+    </div>
+    <div class="opts">
+      <label>Grid layout<select data-k="layout"><option value="square">Square</option><option value="hexagonal">Hexagonal</option></select></label>
+      <label><span>Spacing: <b data-v="px"></b> px</span><input type="range" data-k="px" step="0.05"></label>
+      <label><span>Horizontal position: <b data-v="ox"></b></span><input type="range" data-k="ox" step="0.1"></label>
+      <label><span>Vertical position: <b data-v="oy"></b></span><input type="range" data-k="oy" step="0.1"></label>
+      <label><span>Max colors: <b data-v="colors"></b></span><input type="range" min="0" max="30" step="1" data-k="colors"></label>
+      <label>Board width, pegs<input type="number" min="1" placeholder="auto" data-k="bw"></label>
+      <label>Board height, pegs<input type="number" min="1" placeholder="auto" data-k="bh"></label>
+    </div>
     <div class="toolbar">
       <div class="tgroup">
         <div class="trow">
@@ -294,7 +306,7 @@ function render(card, m) {
       </div>
     </div>
     <div class="editor">
-      <div class="board"><canvas></canvas></div>
+      <div class="panel"><div class="pal"></div></div>
       <div class="panel">
         <div class="picker" hidden>
           <div class="chips"><span class="chip2" data-was></span>was<span class="chip2" data-now></span><b data-hex></b></div>
@@ -303,7 +315,6 @@ function render(card, m) {
           <label><span>L</span><input type="range" min="0" max="100" data-c="2"></label>
           <div class="row"><button type="button" data-pk="ok">Done</button><button type="button" class="tool" data-pk="cancel">Cancel</button></div>
         </div>
-        <div class="pal"></div>
         <div class="sizes">
           <span class="hint">Size: add or remove a line at</span>
           <div class="row">
@@ -312,14 +323,12 @@ function render(card, m) {
           </div>
         </div>
         <div class="stats"></div>
-        <div class="hint">Click or drag on the pattern. Changing a color recolors all beads of that color.</div>
+        <div class="hint">Changing a color recolors all beads of that color. Changing a setting above analyzes again: Undo brings your edits back.</div>
       </div>
     </div>
-    <div class="dl"></div>
-    <details><summary>Analysis details</summary><pre></pre></details>`;
-  card.querySelector("h2").textContent = m.name;
-  card.querySelector("pre").textContent = m.summary.replace(/^.*?: grid/, "Grid");
-  const canvas = card.querySelector("canvas"), ctx = canvas.getContext("2d");
+    <div class="dl"></div>`;
+  card.querySelector("h2").textContent = o.name;
+  const canvas = card.querySelector("[data-pat]"), ctx = canvas.getContext("2d");
   const palEl = card.querySelector(".pal"), statsEl = card.querySelector(".stats");
 
   const M = 26, dpr = window.devicePixelRatio || 1;
@@ -329,7 +338,7 @@ function render(card, m) {
     const b = st.board;  // with a board size the view is padded to whole boards
     dRows = b ? Math.ceil(rows / b[1]) * b[1] : rows; dCols = b ? Math.ceil(cols / b[0]) * b[0] : cols;
     const wc = dCols + (hx() ? 0.5 : 0);
-    S = Math.max(10, Math.min(26, Math.floor((Math.min(card.clientWidth - 280, 760) - M) / wc)));
+    S = Math.max(8, Math.min(26, Math.floor(((canvas.closest(".pane").clientWidth || 440) - M - 6) / wc)));
     const cw = Math.ceil(M + wc * S + 4), ch = Math.ceil(M + ((dRows - 1) * rowK() + 1) * S + 4);
     canvas.width = cw * dpr; canvas.height = ch * dpr;
     canvas.style.width = cw + "px"; canvas.style.height = ch + "px";
@@ -430,12 +439,13 @@ function render(card, m) {
     card.querySelectorAll("[data-tool]").forEach((b) => b.classList.toggle("on", b.dataset.tool === tool));
     card.querySelector('[data-act="undo"]').disabled = !undo.length;
     card.querySelector('[data-act="redo"]').disabled = !redo.length;
-    card.querySelector('[data-act="reset"]').disabled = !dirty;
+    card.querySelector('[data-act="reset"]').disabled = !isDirty();
     card.querySelector('[data-act="melt"]').classList.toggle("on", melted);
   }
   const snap = () => JSON.stringify({ pal: st.pal, grid: st.grid, par: st.par });
   const restore = (s) => { const o = JSON.parse(s); st.pal = o.pal; st.grid = o.grid; st.par = o.par; cur = Math.min(cur, st.pal.length - 1); };
-  function checkpoint() { undo.push(snap()); if (undo.length > 100) undo.shift(); redo.length = 0; dirty = true; }
+  const isDirty = () => snap() !== analysisSnap;  // edited since the last analysis
+  function checkpoint() { undo.push(snap()); if (undo.length > 100) undo.shift(); redo.length = 0; groupOpen = false; }
 
   function cellAt(e) {
     const r = canvas.getBoundingClientRect();
@@ -458,6 +468,7 @@ function render(card, m) {
     const [i, j] = c;
     if (last && last[0] === i && last[1] === j) return;
     last = c;
+    if (!st.pal.length) return;
     if (tool === "pick") { if (st.grid[i][j] >= 0) { cur = st.grid[i][j]; tool = "paint"; } refresh(); return; }
     const v = tool === "erase" ? -1 : cur;
     if (st.grid[i][j] === v) return;
@@ -475,10 +486,10 @@ function render(card, m) {
   card.addEventListener("pointerenter", () => { activeEd = api; });
 
   const acts = {
-    undo() { if (undo.length) { redo.push(snap()); restore(undo.pop()); dirty = true; refresh(); } },
-    redo() { if (redo.length) { undo.push(snap()); restore(redo.pop()); dirty = true; refresh(); } },
+    undo() { if (undo.length) { redo.push(snap()); restore(undo.pop()); groupOpen = false; refresh(); } },
+    redo() { if (redo.length) { undo.push(snap()); restore(redo.pop()); groupOpen = false; refresh(); } },
     melt() { melted = !melted; refresh(); },
-    reset() { checkpoint(); restore(initial); dirty = snap() !== initial; refresh(); },
+    reset() { checkpoint(); restore(analysisSnap); refresh(); },
     recolor() { openPicker(false); },
     add() {
       if (st.pal.length >= SYMS.length) { alert("At most " + SYMS.length + " colors fit in the .irb format."); return; }
@@ -514,7 +525,7 @@ function render(card, m) {
   }
   sl.forEach((i) => i.addEventListener("input", pickerUpdate));
   pk.querySelector('[data-pk="ok"]').onclick = () => { pk.hidden = true; };
-  pk.querySelector('[data-pk="cancel"]').onclick = () => { pk.hidden = true; restore(undo.pop()); redo.length = 0; dirty = undo.length > 0 || snap() !== initial; refresh(); };
+  pk.querySelector('[data-pk="cancel"]').onclick = () => { pk.hidden = true; restore(undo.pop()); redo.length = 0; refresh(); };
   function resize(edge, d) {
     const w = st.grid[0].length, hgt = st.grid.length, blank = () => Array(w).fill(-1);
     if (d < 0 && ((edge === "top" || edge === "bottom") ? hgt : w) <= 1) return;
@@ -530,10 +541,10 @@ function render(card, m) {
   card.querySelectorAll("[data-tool]").forEach((b) => (b.onclick = () => { tool = b.dataset.tool; refresh(); }));
   card.querySelectorAll("[data-act]").forEach((b) => (b.onclick = () => acts[b.dataset.act]()));
 
-  // Downloads: the original analysis files, or freshly rendered ones after edits.
+  // Downloads: always rendered from the current pattern (analysis plus edits) by beads.py.
   let exported = null;
   async function ensureFiles() {
-    if (!dirty && JSON.stringify(st.board) === JSON.stringify(board0)) return files;
+    if (!st.pal.length) throw new Error("nothing analyzed yet");
     const key = snap() + "|" + JSON.stringify(st.board);
     if (exported && exported.key === key) return exported.files;
     const reqId = "e" + nextReq++;
@@ -547,7 +558,7 @@ function render(card, m) {
   // True-size PDF (one bead = mm) to lay behind a transparent pegboard; rendered by beads.py on demand.
   const pdfs = {};
   async function ensurePdf(mm) {
-    const irb = dirty ? serializeIrb(st) : new TextDecoder().decode(files.irb.bytes), key = irb + "|" + JSON.stringify(st.board);
+    const irb = serializeIrb(st), key = irb + "|" + JSON.stringify(st.board);
     if (pdfs[mm]?.key === key) return pdfs[mm].file;
     const reqId = "e" + nextReq++;
     const f = await new Promise((res, rej) => {
@@ -593,16 +604,8 @@ function render(card, m) {
   for (const k of ["irb", "colors", "grid", "pdf5", "pdf25"]) addDownload(k);
   const ob = document.createElement("button");
   ob.className = "orig"; ob.innerHTML = icon("eye") + "View original";
-  ob.onclick = () => openModal(orig);
+  ob.onclick = () => openModal(o);
   dl.append(ob);
-  const rb = document.createElement("button");
-  rb.className = "orig"; rb.style.marginLeft = "0"; rb.textContent = "Adjust grid and re-analyze";
-  rb.onclick = () => {
-    editors.delete(api); if (activeEd === api) activeEd = null;
-    card._api = null;
-    showSetup(card, m.id);
-  };
-  dl.append(rb);
   dl.append(deleteButton(card));
 
   const api = {
@@ -633,6 +636,97 @@ function render(card, m) {
   editors.add(api);
   activeEd = api;
   refresh();
+
+  // ---- settings of this image: the original with its grid; every change analyzes again, live ----
+  const oc = card.querySelector("[data-orig]"), octx = oc.getContext("2d"), resPane = card.querySelector(".pane.res");
+  const hexMode = () => o.hexagonal, q = (k) => card.querySelector(`[data-k="${k}"]`), v = (k) => card.querySelector(`[data-v="${k}"]`);
+  const mod = (a, n) => ((a % n) + n) % n, num = (el) => (el.value === "" ? null : Math.max(1, Math.floor(Number(el.value))));
+  const sc = Math.min(1, (oc.closest(".pane").clientWidth || 440) / P.w);
+  oc.width = Math.round(P.w * sc); oc.height = Math.round(P.h * sc);
+  const boardOf = () => (cfg.bw || cfg.bh ? [cfg.bw || cfg.bh, cfg.bh || cfg.bw] : null);
+
+  function drawOrig() {
+    octx.drawImage(P.img, 0, 0, oc.width, oc.height);
+    if (!cfg.show || g.px * sc < 3) return;
+    octx.strokeStyle = "rgba(255,0,110,.7)"; octx.lineWidth = 1; octx.beginPath();
+    const seg = (x1, y1, x2, y2) => { octx.moveTo(x1 * sc, y1 * sc); octx.lineTo(x2 * sc, y2 * sc); };
+    if (!hexMode()) {  // lines through the bead centers
+      for (let x = g.ox; x < P.w; x += g.px) seg(x, 0, x, P.h);
+      for (let y = g.oy; y < P.h; y += g.py) seg(0, y, P.w, y);
+    } else {  // every center linked to its right and its two lower neighbors
+      for (let i = 0; g.oy + i * g.py < P.h + g.py; i++) for (let j = -1; g.ox + j * g.px < P.w + g.px; j++) {
+        const cx = g.ox + j * g.px + (i % 2 === g.par ? g.px / 2 : 0), cy = g.oy + i * g.py;
+        seg(cx, cy, cx + g.px, cy); seg(cx, cy, cx - g.px / 2, cy + g.py); seg(cx, cy, cx + g.px / 2, cy + g.py);
+      }
+    }
+    octx.stroke();
+  }
+  // The analysis result becomes the pattern. Colors are sorted by frequency like in the .irb files.
+  function applyAnalysis(data) {
+    resPane.classList.remove("loading");
+    if (!data || !data.labels.length || !data.labels[0].length) return;
+    const cnt = data.pal.map(() => 0);
+    for (const r of data.labels) for (const k of r) if (k >= 0) cnt[k]++;
+    const order = cnt.map((_, k) => k).filter((k) => cnt[k]).sort((a, b) => cnt[b] - cnt[a]);
+    if (order.length > SYMS.length) { $("status").textContent = `More than ${SYMS.length} colors: lower “Max colors”.`; return; }
+    const remap = new Map(order.map((k, n) => [k, n]));
+    st.pal = order.map((k) => data.pal[k]);
+    st.grid = data.labels.map((r) => r.map((k) => (k < 0 ? -1 : remap.get(k))));
+    st.par = data.shifted == null ? null : data.shifted === "even" ? 1 : 0;
+    st.meta = [`title = ${stem}`, `source = ${o.name}`, `pitch_px = ${g.px.toFixed(2)}`];
+    cur = Math.max(0, Math.min(cur, st.pal.length - 1));
+    analysisSnap = snap();
+    refresh();
+  }
+  o.onPreview = applyAnalysis;
+
+  let timer = null;
+  const schedule = () => {  // live update: the latest settings win, older queued previews are dropped
+    clearTimeout(timer);
+    resPane.classList.add("loading");
+    timer = setTimeout(() => {
+      if (!groupOpen && st.pal.length) { checkpoint(); groupOpen = true; }  // one undo step for a whole series of changes
+      for (let i = queue.length - 1; i >= 0; i--) if (queue[i].kind === "preview" && queue[i].id === id) queue.splice(i, 1);
+      o.seq = ++seqCounter;
+      queue.push({ id, kind: "preview", seq: o.seq, hexagonal: o.hexagonal, grid: { ...g }, colors: cfg.colors });
+      pump();
+    }, 100);
+  };
+  function sync(recompute = true) {
+    q("layout").value = hexMode() ? "hexagonal" : "square";
+    q("px").min = 4; q("px").max = Math.max(o.px0 * 1.6, Math.min(P.w, P.h) / 3);
+    q("ox").max = g.px; q("oy").max = g.py;
+    for (const k of ["px", "ox", "oy"]) { q(k).value = g[k]; v(k).textContent = (+g[k]).toFixed(1); }
+    card.querySelector("[data-show]").checked = cfg.show;
+    drawOrig();
+    if (recompute) schedule();
+  }
+  o.regrid = () => { resPane.classList.remove("loading"); sync(); };  // a new detection (layout changed)
+  q("px").oninput = () => { g.px = +q("px").value; g.py = hexMode() ? g.px * ROWK : g.px * o.ratio; g.ox = mod(g.ox, g.px); g.oy = mod(g.oy, g.py); sync(); };
+  q("ox").oninput = () => { g.ox = +q("ox").value; sync(); };
+  q("oy").oninput = () => { g.oy = +q("oy").value; sync(); };
+  card.querySelector("[data-show]").onchange = (e) => { cfg.show = e.target.checked; drawOrig(); };
+  const showColors = () => { v("colors").textContent = cfg.colors ?? "auto"; };
+  q("colors").value = 0; showColors();
+  q("colors").oninput = () => { cfg.colors = +q("colors").value || null; showColors(); schedule(); };
+  q("bw").oninput = () => { cfg.bw = num(q("bw")); st.board = boardOf(); refresh(); };
+  q("bh").oninput = () => { cfg.bh = num(q("bh")); st.board = boardOf(); refresh(); };
+  let drag = null;
+  oc.addEventListener("pointerdown", (e) => { oc.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, ox: g.ox, oy: g.oy }; });
+  oc.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const k = P.w / oc.getBoundingClientRect().width;  // CSS pixels -> image pixels
+    g.ox = mod(drag.ox + (e.clientX - drag.x) * k, g.px); g.oy = mod(drag.oy + (e.clientY - drag.y) * k, g.py); sync();
+  });
+  oc.addEventListener("pointerup", () => { drag = null; });
+  oc.style.cursor = "grab";
+  q("layout").onchange = () => {  // a different geometry needs a new detection
+    o.hexagonal = q("layout").value === "hexagonal";
+    resPane.classList.add("loading");
+    queue.push({ id, file: o.file, kind: "grid", hexagonal: o.hexagonal });
+    pump();
+  };
+  sync();
 }
 
 
@@ -712,145 +806,13 @@ window.addEventListener("resize", () => { if (modal.classList.contains("open")) 
 async function pump() {
   if (busy || !queue.length) return;
   busy = true;
-  const { id, file, kind, hexagonal, grid, colors, board, seq } = queue.shift();
+  const { id, file, kind, hexagonal, grid, colors, seq } = queue.shift();
   if (kind === "preview") return worker.postMessage({ type: "preview", id, seq, grid, hexagonal, colors });
-  const bytes = await file.arrayBuffer();
-  if (kind === "grid") worker.postMessage({ type: "grid", id, name: file.name, bytes, pitch: null, hexagonal }, [bytes]);
-  else worker.postMessage({ id, name: file.name, bytes, pitch: null, colors, board, hexagonal, grid }, [bytes]);
+  const bytes = await file.arrayBuffer();  // kind "grid": find the grid of a new image
+  worker.postMessage({ type: "grid", id, name: file.name, bytes, pitch: null, hexagonal }, [bytes]);
 }
 
-// Step 1 of an analysis: the original with the grid next to the live bead pattern. Every setting is per image.
 let seqCounter = 0;
-function showSetup(card, id) {
-  const o = originals[id], P = o.prep, g = o.grid, cfg = (o.cfg = o.cfg || { colors: null, bw: null, bh: null, show: true });
-  card.innerHTML = `<h2></h2>
-    <div class="pair">
-      <div class="pane"><div class="phead"><b>Original</b><label class="inl"><input type="checkbox" data-show> Grid</label></div><canvas data-orig></canvas></div>
-      <div class="pane res"><div class="phead"><b>Pattern</b><span class="hint" data-info></span></div><canvas data-res></canvas></div>
-    </div>
-    <div class="opts">
-      <label>Grid layout<select data-k="layout"><option value="square">Square</option><option value="hexagonal">Hexagonal</option></select></label>
-      <label><span>Spacing: <b data-v="px"></b> px</span><input type="range" data-k="px" step="0.05"></label>
-      <label><span>Horizontal position: <b data-v="ox"></b></span><input type="range" data-k="ox" step="0.1"></label>
-      <label><span>Vertical position: <b data-v="oy"></b></span><input type="range" data-k="oy" step="0.1"></label>
-      <label><span>Max colors: <b data-v="colors"></b></span><input type="range" min="0" max="30" step="1" data-k="colors"></label>
-      <label>Board width, pegs<input type="number" min="1" placeholder="auto" data-k="bw"></label>
-      <label>Board height, pegs<input type="number" min="1" placeholder="auto" data-k="bh"></label>
-    </div>
-    <div class="dl"><button type="button" data-go>Edit pattern</button></div>`;
-  card.querySelector("h2").textContent = o.name;
-  card.querySelector(".dl").append(deleteButton(card));
-  const oc = card.querySelector("[data-orig]"), octx = oc.getContext("2d"), rc = card.querySelector("[data-res]"), rctx = rc.getContext("2d");
-  const hex = () => o.hexagonal, q = (k) => card.querySelector(`[data-k="${k}"]`), v = (k) => card.querySelector(`[data-v="${k}"]`);
-  const mod = (a, n) => ((a % n) + n) % n, num = (el) => (el.value === "" ? null : Math.max(1, Math.floor(Number(el.value))));
-  const sc = Math.min(1, 520 / P.w);
-  oc.width = Math.round(P.w * sc); oc.height = Math.round(P.h * sc);
-
-  function drawOrig() {
-    octx.drawImage(P.img, 0, 0, oc.width, oc.height);
-    if (!cfg.show || g.px * sc < 3) return;
-    octx.strokeStyle = "rgba(255,0,110,.7)"; octx.lineWidth = 1; octx.beginPath();
-    const seg = (x1, y1, x2, y2) => { octx.moveTo(x1 * sc, y1 * sc); octx.lineTo(x2 * sc, y2 * sc); };
-    if (!hex()) {  // lines through the bead centers
-      for (let x = g.ox; x < P.w; x += g.px) seg(x, 0, x, P.h);
-      for (let y = g.oy; y < P.h; y += g.py) seg(0, y, P.w, y);
-    } else {  // every center linked to its right and its two lower neighbors
-      for (let i = 0; g.oy + i * g.py < P.h + g.py; i++) for (let j = -1; g.ox + j * g.px < P.w + g.px; j++) {
-        const cx = g.ox + j * g.px + (i % 2 === g.par ? g.px / 2 : 0), cy = g.oy + i * g.py;
-        seg(cx, cy, cx + g.px, cy); seg(cx, cy, cx - g.px / 2, cy + g.py); seg(cx, cy, cx + g.px / 2, cy + g.py);
-      }
-    }
-    octx.stroke();
-  }
-  function drawResult() {
-    const d = o.lastData;
-    if (!d) return;
-    const rows = d.labels.length, cols = d.labels[0].length, hx = d.shifted != null, par = d.shifted === "even" ? 1 : 0, rk = hx ? Math.sqrt(3) / 2 : 1;
-    const b = cfg.bw || cfg.bh ? [cfg.bw || cfg.bh, cfg.bh || cfg.bw] : null;
-    const dC = b ? Math.ceil(cols / b[0]) * b[0] : cols, dR = b ? Math.ceil(rows / b[1]) * b[1] : rows;
-    const S = Math.max(8, Math.min(24, Math.floor(520 / (dC + (hx ? 0.5 : 0)))));
-    rc.width = Math.ceil((dC + (hx ? 0.5 : 0)) * S) + 2; rc.height = Math.ceil(((dR - 1) * rk + 1) * S) + 2;
-    rctx.fillStyle = "#fff"; rctx.fillRect(0, 0, rc.width, rc.height);
-    const cx = (i, j) => 1 + (j + 0.5 + (hx && i % 2 === par ? 0.5 : 0)) * S, cy = (i) => 1 + (i * rk + 0.5) * S;
-    let beads = 0; const used = new Set();
-    for (let i = 0; i < dR; i++) for (let j = 0; j < dC; j++) {
-      const k = i < rows && j < cols ? d.labels[i][j] : -1;
-      rctx.beginPath();
-      if (k < 0) { rctx.fillStyle = "#d4d4d4"; rctx.arc(cx(i, j), cy(i), 1.5, 0, 7); rctx.fill(); continue; }
-      beads++; used.add(k);
-      rctx.fillStyle = d.pal[k]; rctx.strokeStyle = "#555"; rctx.lineWidth = 1;
-      rctx.arc(cx(i, j), cy(i), S / 2 - 1, 0, 7); rctx.fill(); rctx.stroke();
-      rctx.beginPath(); rctx.fillStyle = lighten(d.pal[k]); rctx.arc(cx(i, j), cy(i), S * 0.14, 0, 7); rctx.fill();
-    }
-    if (b) {
-      rctx.strokeStyle = "#555"; rctx.lineWidth = 2; rctx.beginPath();
-      for (let t = 0; t <= dC; t += b[0]) { rctx.moveTo(1 + t * S, 0); rctx.lineTo(1 + t * S, rc.height); }
-      for (let t = 0; t <= dR; t += b[1]) { rctx.moveTo(0, 1 + t * rk * S); rctx.lineTo(rc.width, 1 + t * rk * S); }
-      rctx.stroke();
-    }
-    const nb = b ? Math.ceil(cols / b[0]) * Math.ceil(rows / b[1]) : 0;
-    card.querySelector("[data-info]").textContent = `${cols} × ${rows} pegs · ${beads} beads · ${used.size} colors${b ? ` · ${nb} board${nb > 1 ? "s" : ""} ${b[0]}×${b[1]}` : ""}`;
-  }
-  const resPane = card.querySelector(".pane.res");
-  o.setupDraw = (data) => { resPane.classList.remove("loading"); if (data) { o.lastData = data; drawResult(); } };
-
-  let timer = null;
-  const schedule = () => {  // live update: the latest settings win, older queued previews are dropped
-    clearTimeout(timer);
-    resPane.classList.add("loading");
-    timer = setTimeout(() => {
-      for (let i = queue.length - 1; i >= 0; i--) if (queue[i].kind === "preview" && queue[i].id === id) queue.splice(i, 1);
-      o.seq = ++seqCounter;
-      queue.push({ id, kind: "preview", seq: o.seq, hexagonal: o.hexagonal, grid: { ...g }, colors: cfg.colors });
-      pump();
-    }, 100);
-  };
-  function sync(recompute = true) {
-    q("layout").value = hex() ? "hexagonal" : "square";
-    q("px").min = 4; q("px").max = Math.max(o.px0 * 1.6, Math.min(P.w, P.h) / 3);
-    q("ox").max = g.px; q("oy").max = g.py;
-    for (const k of ["px", "ox", "oy"]) { q(k).value = g[k]; v(k).textContent = (+g[k]).toFixed(1); }
-    card.querySelector("[data-show]").checked = cfg.show;
-    drawOrig();
-    if (recompute) schedule();
-  }
-  q("px").oninput = () => { g.px = +q("px").value; g.py = hex() ? g.px * ROWK : g.px * o.ratio; g.ox = mod(g.ox, g.px); g.oy = mod(g.oy, g.py); sync(); };
-  q("ox").oninput = () => { g.ox = +q("ox").value; sync(); };
-  q("oy").oninput = () => { g.oy = +q("oy").value; sync(); };
-  card.querySelector("[data-show]").onchange = (e) => { cfg.show = e.target.checked; drawOrig(); };
-  const showColors = () => { v("colors").textContent = cfg.colors ?? "auto"; };
-  q("colors").value = cfg.colors ?? 0; showColors(); q("bw").value = cfg.bw ?? ""; q("bh").value = cfg.bh ?? "";
-  q("colors").oninput = () => { cfg.colors = +q("colors").value || null; showColors(); schedule(); };
-  q("bw").oninput = () => { cfg.bw = num(q("bw")); drawResult(); };
-  q("bh").oninput = () => { cfg.bh = num(q("bh")); drawResult(); };
-  let drag = null;
-  oc.addEventListener("pointerdown", (e) => { oc.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, ox: g.ox, oy: g.oy }; });
-  oc.addEventListener("pointermove", (e) => {
-    if (!drag) return;
-    const k = P.w / oc.getBoundingClientRect().width;  // CSS pixels -> image pixels
-    g.ox = mod(drag.ox + (e.clientX - drag.x) * k, g.px); g.oy = mod(drag.oy + (e.clientY - drag.y) * k, g.py); sync();
-  });
-  oc.addEventListener("pointerup", () => { drag = null; });
-  oc.style.cursor = "grab";
-  q("layout").onchange = () => {  // a different geometry needs a new detection
-    o.hexagonal = q("layout").value === "hexagonal"; o.setupDraw = null; o.lastData = null;
-    card.innerHTML = `<h2></h2><p style="color:var(--muted)">Looking for the grid…</p>`;
-    card.querySelector("h2").textContent = o.name;
-    queue.push({ id, file: o.file, kind: "grid", hexagonal: o.hexagonal });
-    pump();
-  };
-  card.querySelector("[data-go]").onclick = () => {
-    o.setupDraw = null;
-    const board = cfg.bw || cfg.bh ? [cfg.bw || cfg.bh, cfg.bh || cfg.bw] : null;
-    card.innerHTML = `<h2></h2><p style="color:var(--muted)">Waiting…</p>`;
-    card.querySelector("h2").textContent = o.name;
-    queue.push({ id, file: o.file, kind: "analyze", hexagonal: o.hexagonal, grid: { ...g }, colors: cfg.colors, board });
-    pump();
-  };
-  sync();
-  if (o.lastData) drawResult();
-}
-
 function deleteButton(card) {
   const b = document.createElement("button");
   b.className = "ghost"; b.textContent = "Delete";
